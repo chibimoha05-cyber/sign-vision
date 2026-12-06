@@ -29,10 +29,10 @@ class ThreadedCamera:
         device_index: int = 0,
         width: int = 640,
         height: int = 480,
-        target_fps: int = 60,
+        target_fps: int = 30,
         mirror: bool = True,
         backend: Optional[int] = None,
-        anti_blur_mode: bool = True,
+        anti_blur_mode: bool = False,
     ) -> None:
         """Initializes camera parameters without starting the capture thread.
 
@@ -40,10 +40,10 @@ class ThreadedCamera:
             device_index: Camera device ID (default 0).
             width: Desired capture width in pixels.
             height: Desired capture height in pixels.
-            target_fps: Desired capture frame rate.
+            target_fps: Desired capture frame rate (default 30).
             mirror: If True, horizontally flips frames for selfie perspective.
             backend: Optional cv2 VideoCapture backend override.
-            anti_blur_mode: If True, engages fast-shutter exposure tuning on Linux.
+            anti_blur_mode: If True, engages manual fast-shutter tuning on Linux.
         """
         self.device_index = device_index
         self.requested_width = width
@@ -71,7 +71,8 @@ class ThreadedCamera:
         self._hardware_fps: float = 0.0
 
         self.anti_blur_mode: bool = anti_blur_mode
-        self.current_exposure_time: int = 100
+        self.current_exposure_time: int = 150
+        self.anti_blur_gain: int = 6
         gamma = 1.45
         inv_gamma = 1.0 / gamma
         self._gamma_lut = np.array(
@@ -117,8 +118,6 @@ class ThreadedCamera:
 
     def _open_capture_device(self) -> cv2.VideoCapture:
         """Iterates through preferred backends to initialize the video device."""
-        self._disable_v4l2_framerate_throttling()
-
         backends = self._select_optimal_backend(self.backend)
         last_error = None
         fourcc_mjpg = cv2.VideoWriter_fourcc(*"MJPG")
@@ -163,8 +162,7 @@ class ThreadedCamera:
                         self._actual_height,
                         self._actual_fps,
                     )
-                    if self.anti_blur_mode:
-                        self._apply_v4l2_exposure_settings()
+                    self._apply_v4l2_exposure_settings()
                     return cap
                 cap.release()
             except Exception as e:
@@ -237,9 +235,10 @@ class ThreadedCamera:
             return False, None, last_consumed_index, 0.0
 
         with self._condition:
-            if self._frame_index <= last_consumed_index:
+            if self._latest_frame is None or self._frame_index <= last_consumed_index:
                 has_new = self._condition.wait_for(
-                    lambda: self._frame_index > last_consumed_index or not self._is_running,
+                    lambda: (self._latest_frame is not None and self._frame_index > last_consumed_index)
+                    or not self._is_running,
                     timeout=timeout,
                 )
                 if not has_new or not self._is_running:
@@ -259,6 +258,8 @@ class ThreadedCamera:
 
             if getattr(self, "_needs_gamma_boost", False):
                 frame = cv2.LUT(frame, self._gamma_lut)
+        else:
+            self._needs_gamma_boost = False
 
         return True, frame, idx, ts
 
@@ -286,22 +287,54 @@ class ThreadedCamera:
             if self.anti_blur_mode:
                 subprocess.run(["v4l2-ctl", "-d", dev_path, "-c", "auto_exposure=1"], capture_output=True, timeout=0.25)
                 subprocess.run(
+                    ["v4l2-ctl", "-d", dev_path, "-c", "exposure_dynamic_framerate=0"],
+                    capture_output=True,
+                    timeout=0.25,
+                )
+                subprocess.run(
                     ["v4l2-ctl", "-d", dev_path, "-c", f"exposure_time_absolute={self.current_exposure_time}"],
                     capture_output=True,
                     timeout=0.25,
                 )
+                subprocess.run(
+                    ["v4l2-ctl", "-d", dev_path, "-c", f"gain={self.anti_blur_gain}"],
+                    capture_output=True,
+                    timeout=0.25,
+                )
                 logger.info(
-                    "V4L2 fast shutter enabled on %s (exposure=%d)",
+                    "V4L2 fast shutter enabled on %s (exposure=%d, gain=%d)",
                     dev_path,
                     self.current_exposure_time,
+                    self.anti_blur_gain,
                 )
             else:
                 subprocess.run(["v4l2-ctl", "-d", dev_path, "-c", "auto_exposure=3"], capture_output=True, timeout=0.25)
-                logger.info("V4L2 auto-exposure re-enabled on %s", dev_path)
+                subprocess.run(
+                    ["v4l2-ctl", "-d", dev_path, "-c", "exposure_dynamic_framerate=1"],
+                    capture_output=True,
+                    timeout=0.25,
+                )
+                logger.info("V4L2 auto-exposure enabled on %s", dev_path)
             return True
         except Exception as e:
             logger.debug("Could not configure V4L2 exposure on %s: %s", dev_path, e)
             return False
+
+    def _restore_v4l2_auto_exposure(self) -> None:
+        """Restores hardware auto-exposure on Linux so the camera is not left dark on exit."""
+        if "linux" not in platform.system().lower():
+            return
+
+        dev_path = f"/dev/video{self.device_index}"
+        try:
+            subprocess.run(["v4l2-ctl", "-d", dev_path, "-c", "auto_exposure=3"], capture_output=True, timeout=0.25)
+            subprocess.run(
+                ["v4l2-ctl", "-d", dev_path, "-c", "exposure_dynamic_framerate=1"],
+                capture_output=True,
+                timeout=0.25,
+            )
+        except Exception:
+            pass
 
     def read(self, timeout: float = 1.0) -> Tuple[bool, Optional[np.ndarray]]:
         """Reads the newest captured frame. Compatible with the cv2.VideoCapture interface.
@@ -355,6 +388,8 @@ class ThreadedCamera:
         if self._cap is not None:
             self._cap.release()
             self._cap = None
+
+        self._restore_v4l2_auto_exposure()
 
         with self._lock:
             self._latest_frame = None

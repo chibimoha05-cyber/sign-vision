@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sign_vision"
-version = "0.1.0"
-description = "Production-grade Phase 1 Hand-Tracking & Feature Extraction Engine for Real-Time Sign Language Translation"
+version = "0.4.0"
+description = "Real-time biomechanical hand & face spatial tracking, non-manual marker extraction, and hybrid sign language translation engine"
 readme = "README.md"
 authors = [{ name = "Sign Language Translation Team" }]
 requires-python = ">=3.10"
@@ -13,11 +13,18 @@ dependencies = [
     "mediapipe>=0.10.0",
     "opencv-python>=4.8.0",
     "numpy>=1.24.0,<3.0.0",
+    "scikit-learn>=1.3.0",
+    "joblib>=1.3.0",
+    "pillow>=10.0.0",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0.0",
+]
+rtmpose = [
+    "rtmlib>=0.0.13",
+    "onnxruntime>=1.16.0",
 ]
 
 [tool.setuptools.packages.find]

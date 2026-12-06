@@ -8,11 +8,16 @@ import pytest
 from sign_vision.schema import (
     FEATURE_DIM_V1,
     FEATURE_DIM_V2,
+    FEATURE_DIM_V3,
+    FEATURE_DIM_V4,
     LANDMARK_COUNT,
+    SCHEMA_VERSION,
     TOTAL_FEATURE_DIM,
     SingleHandData,
     build_feature_vector,
     build_feature_vector_v1,
+    build_feature_vector_v2,
+    build_feature_vector_v3,
 )
 from sign_vision.kinematics import (
     INDEX_MCP,
@@ -156,88 +161,106 @@ def test_world_landmark_metric_bounds():
     assert np.all(world_lm <= 0.25)
 
 
-def test_144_float_feature_vector_contract():
-    """Validates the 144-dimensional feature vector layout across 0, 1, and 2 hands."""
-    assert TOTAL_FEATURE_DIM == 144
+def test_182_float_symmetric_feature_vector_contract():
+    """Validates the canonical symmetric v4_182 feature vector layout across 0, 1, and 2 hands."""
+    assert TOTAL_FEATURE_DIM == 182
     assert FEATURE_DIM_V1 == 128
     assert FEATURE_DIM_V2 == 144
+    assert FEATURE_DIM_V3 == 154
+    assert FEATURE_DIM_V4 == 182
+    assert SCHEMA_VERSION == "v4_182"
 
     hand = create_canonical_hand()
-    norm = normalize_landmarks(hand)
+    mirrored_hand = hand.copy()
+    mirrored_hand[:, 0] = 1.0 - mirrored_hand[:, 0]
+
     engine = HandKinematicsEngine()
-    curls = engine.compute_finger_curls(hand)
-    splays = engine.compute_finger_splays(hand)
-    pinches = engine.compute_pinch_distances(hand)
+
+    norm_right = normalize_landmarks(hand)
+    curls_right = engine.compute_finger_curls(hand)
+    splays_right = engine.compute_finger_splays(hand)
+    pinches_right = engine.compute_pinch_distances(hand)
+
+    norm_left = normalize_landmarks(mirrored_hand)
+    curls_left = engine.compute_finger_curls(mirrored_hand)
+    splays_left = engine.compute_finger_splays(mirrored_hand)
+    pinches_left = engine.compute_pinch_distances(mirrored_hand)
 
     pixel_pts = np.round(hand[:, :2] * 640).astype(np.int32)
+    pixel_pts_left = np.round(mirrored_hand[:, :2] * 640).astype(np.int32)
 
     sample_right = SingleHandData(
         handedness="Right",
         confidence=0.95,
         raw_landmarks=hand,
         pixel_landmarks=pixel_pts,
-        normalized_landmarks=norm,
+        normalized_landmarks=norm_right,
         bounding_box=(100, 100, 300, 400),
         world_landmarks=(hand - hand[0]) * 0.20,
-        finger_curls=curls,
-        finger_splays=splays,
-        pinch_distances=pinches,
+        finger_curls=curls_right,
+        finger_splays=splays_right,
+        pinch_distances=pinches_right,
         is_coasting=False,
     )
 
     sample_left = SingleHandData(
         handedness="Left",
         confidence=0.92,
-        raw_landmarks=hand,
-        pixel_landmarks=pixel_pts,
-        normalized_landmarks=norm,
+        raw_landmarks=mirrored_hand,
+        pixel_landmarks=pixel_pts_left,
+        normalized_landmarks=norm_left,
         bounding_box=(350, 100, 550, 400),
-        world_landmarks=(hand - hand[0]) * 0.20,
-        finger_curls=curls,
-        finger_splays=splays,
-        pinch_distances=pinches,
+        world_landmarks=(mirrored_hand - mirrored_hand[0]) * 0.20,
+        finger_curls=curls_left,
+        finger_splays=splays_left,
+        pinch_distances=pinches_left,
         is_coasting=False,
     )
 
     vec_none = build_feature_vector(None, None)
-    assert vec_none.shape == (144,)
+    assert vec_none.shape == (182,)
     assert vec_none.dtype == np.float32
     assert not np.any(np.isnan(vec_none))
     np.testing.assert_allclose(vec_none, 0.0)
 
     vec_left = build_feature_vector(sample_left, None)
-    assert vec_left.shape == (144,)
+    assert vec_left.shape == (182,)
     assert vec_left[0] == 1.0
     assert vec_left[1] == 0.0
-    np.testing.assert_allclose(vec_left[2:65], norm.reshape(-1))
-    np.testing.assert_allclose(vec_left[65:70], curls)
-    np.testing.assert_allclose(vec_left[70:138], 0.0)
+    np.testing.assert_allclose(vec_left[2:65], norm_left.reshape(-1))
+    np.testing.assert_allclose(vec_left[65:70], curls_left)
+    np.testing.assert_allclose(vec_left[70:74], splays_left)
+    np.testing.assert_allclose(vec_left[74:78], pinches_left)
+    np.testing.assert_allclose(vec_left[78:154], 0.0)
+    np.testing.assert_allclose(vec_left[154:182], 0.0)
 
     vec_right = build_feature_vector(None, sample_right)
-    assert vec_right.shape == (144,)
+    assert vec_right.shape == (182,)
     assert vec_right[0] == 0.0
     assert vec_right[1] == 1.0
-    np.testing.assert_allclose(vec_right[2:70], 0.0)
-    np.testing.assert_allclose(vec_right[70:133], norm.reshape(-1))
-    np.testing.assert_allclose(vec_right[133:138], curls)
-    np.testing.assert_allclose(vec_right[138:141], splays[1:4])
-    np.testing.assert_allclose(vec_right[141], pinches[0])
-    np.testing.assert_allclose(vec_right[142], pinches[1])
-    np.testing.assert_allclose(vec_right[143], pinches[3])
+    np.testing.assert_allclose(vec_right[2:78], 0.0)
+    np.testing.assert_allclose(vec_right[78:141], norm_right.reshape(-1))
+    np.testing.assert_allclose(vec_right[141:146], curls_right)
+    np.testing.assert_allclose(vec_right[146:150], splays_right)
+    np.testing.assert_allclose(vec_right[150:154], pinches_right)
+    np.testing.assert_allclose(vec_right[154:182], 0.0)
 
     vec_both = build_feature_vector(sample_left, sample_right)
-    assert vec_both.shape == (144,)
+    assert vec_both.shape == (182,)
     assert vec_both[0] == 1.0
     assert vec_both[1] == 1.0
-    np.testing.assert_allclose(vec_both[2:65], norm.reshape(-1))
-    np.testing.assert_allclose(vec_both[65:70], curls)
-    np.testing.assert_allclose(vec_both[70:133], norm.reshape(-1))
-    np.testing.assert_allclose(vec_both[133:138], curls)
+    np.testing.assert_allclose(vec_both[65:70], vec_both[141:146], atol=1e-5)
+    np.testing.assert_allclose(vec_both[70:74], vec_both[146:150], atol=1e-5)
+    np.testing.assert_allclose(vec_both[74:78], vec_both[150:154], atol=1e-5)
     assert not np.any(np.isnan(vec_both))
     assert not np.any(np.isinf(vec_both))
 
     vec_v1 = build_feature_vector_v1(sample_left, sample_right)
     assert vec_v1.shape == (128,)
+    vec_v2 = build_feature_vector_v2(sample_left, sample_right)
+    assert vec_v2.shape == (144,)
+    vec_v3 = build_feature_vector_v3(sample_left, sample_right)
+    assert vec_v3.shape == (154,)
 
 
 def test_no_coordinate_warping_under_extreme_foreshortening():

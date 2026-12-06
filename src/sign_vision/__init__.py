@@ -1,23 +1,46 @@
-"""sign_vision: Real-time biomechanical hand tracking and kinematic feature extraction.
+"""sign_vision: Real-time biomechanical hand & face tracking and hybrid sign translation.
 
-Provides the public API for the sign language perception pipeline including the
-tracker engine, landmark transforms, kinematics, gesture state machine, and
-the canonical 144-dimensional feature vector contract.
+Provides the public API for the sign language perception and translation pipeline,
+including the tracker engine, selective facial anchor & non-manual marker tracking,
+hand-to-face spatial relations, landmark transforms, kinematics, gesture state machine,
+canonical 182-dimensional feature contract (v4_182), and decoupled translation modules.
 """
 
 from sign_vision.schema import (
     COORDINATES_PER_LANDMARK,
+    FACE_ANCHOR_COUNT,
+    FACE_MESH_LANDMARK_COUNT,
+    FACE_TOTAL_DIM,
+    FACE_ZONE_NAMES,
+    FACE_ZONE_SLICES,
     FEATURE_DIM_V1,
     FEATURE_DIM_V2,
+    FEATURE_DIM_V3,
+    FEATURE_DIM_V4,
+    HAND_FACE_RELATION_DIM,
     HAND_FEATURE_DIM,
     LANDMARK_COUNT,
+    NON_MANUAL_MARKER_DIM,
+    SCHEMA_VERSION,
     TOTAL_FEATURE_DIM,
+    FaceContextData,
     FrameTrackingResult,
+    HandFaceRelation,
     SingleHandData,
     build_feature_vector,
     build_feature_vector_v1,
+    build_feature_vector_v2,
+    build_feature_vector_v3,
 )
 from sign_vision.capture import ThreadedCamera
+from sign_vision.face import (
+    FACE_MESH_INDICES,
+    FACE_WIREFRAME_CONNECTIONS,
+    FaceContextTracker,
+    compute_face_scale,
+    compute_hand_face_relation,
+    ensure_face_model_asset,
+)
 from sign_vision.kinematics import (
     FINGER_NAMES,
     HandKinematicsEngine,
@@ -38,13 +61,37 @@ from sign_vision.transforms import (
     normalize_landmarks,
 )
 from sign_vision.engine import SignHandTracker, SignHandTrackerOptions
+from sign_vision.translation import (
+    REST_LABEL,
+    BaseSignClassifier,
+    DecoderEvent,
+    SentenceBuilder,
+    SequenceBuffer,
+    SequenceDatasetStore,
+    SequenceSignClassifier,
+    SignPrediction,
+    SpeechHook,
+    StaticDatasetStore,
+    StaticSignClassifier,
+    TemporalSignDecoder,
+    build_static_csv_header,
+    load_sequence_dataset,
+    load_static_dataset,
+    save_sequence_clip,
+)
 
-__version__ = "0.2.1"
+__version__ = "0.4.0"
 
 __all__ = [
     "SignHandTracker",
     "SignHandTrackerOptions",
     "ThreadedCamera",
+    "FaceContextTracker",
+    "FaceContextData",
+    "HandFaceRelation",
+    "compute_face_scale",
+    "compute_hand_face_relation",
+    "ensure_face_model_asset",
     "SingleHandData",
     "FrameTrackingResult",
     "HandKinematicsEngine",
@@ -57,6 +104,8 @@ __all__ = [
     "HandGestureStateMachine",
     "build_feature_vector",
     "build_feature_vector_v1",
+    "build_feature_vector_v2",
+    "build_feature_vector_v3",
     "normalize_landmarks",
     "HandStabilizer",
     "OneEuroFilter",
@@ -64,8 +113,36 @@ __all__ = [
     "LANDMARK_COUNT",
     "COORDINATES_PER_LANDMARK",
     "HAND_FEATURE_DIM",
+    "FACE_ANCHOR_COUNT",
+    "FACE_MESH_LANDMARK_COUNT",
+    "FACE_MESH_INDICES",
+    "FACE_WIREFRAME_CONNECTIONS",
+    "FACE_ZONE_NAMES",
+    "FACE_ZONE_SLICES",
+    "HAND_FACE_RELATION_DIM",
+    "NON_MANUAL_MARKER_DIM",
+    "FACE_TOTAL_DIM",
     "TOTAL_FEATURE_DIM",
     "FEATURE_DIM_V1",
     "FEATURE_DIM_V2",
+    "FEATURE_DIM_V3",
+    "FEATURE_DIM_V4",
+    "SCHEMA_VERSION",
     "EPSILON",
+    "REST_LABEL",
+    "StaticDatasetStore",
+    "SequenceDatasetStore",
+    "build_static_csv_header",
+    "load_static_dataset",
+    "save_sequence_clip",
+    "load_sequence_dataset",
+    "SignPrediction",
+    "BaseSignClassifier",
+    "StaticSignClassifier",
+    "SequenceBuffer",
+    "SequenceSignClassifier",
+    "DecoderEvent",
+    "TemporalSignDecoder",
+    "SentenceBuilder",
+    "SpeechHook",
 ]

@@ -69,7 +69,7 @@ def render_feature_vector_hud(
     width: int = 350,
     height: int = 110,
 ) -> None:
-    """Renders a visual mini-bar telemetry display of the 144-float feature vector."""
+    """Renders a visual mini-bar telemetry display of the 182-float feature vector."""
     overlay = frame.copy()
     cv2.rectangle(overlay, (x, y), (x + width, y + height), (15, 18, 22), -1)
     cv2.addWeighted(overlay, 0.85, frame, 0.15, 0, frame)
@@ -77,7 +77,7 @@ def render_feature_vector_hud(
 
     cv2.putText(
         frame,
-        "FEATURE VECTOR PREVIEW (144-D)",
+        "FEATURE VECTOR PREVIEW (182-D v4)",
         (x + 10, y + 20),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.42,
@@ -86,7 +86,8 @@ def render_feature_vector_hud(
         cv2.LINE_AA,
     )
 
-    pres_str = f"Pres: L={int(feature_vector[0])} R={int(feature_vector[1])}"
+    has_face = int(feature_vector[154]) if len(feature_vector) > 154 else 0
+    pres_str = f"Pres: L={int(feature_vector[0])} R={int(feature_vector[1])} Face={has_face}"
     cv2.putText(frame, pres_str, (x + 10, y + 40), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (200, 210, 220), 1, cv2.LINE_AA)
 
     bars_start_x = x + 10
@@ -107,7 +108,7 @@ def render_feature_vector_hud(
 
     cv2.putText(
         frame,
-        "[B]ackend | [E]anti-blur | [[/]]exp | [S]mooth | [K]inematics | [Q]uit",
+        "[B]ackend | [F]ace | [E]xp | [S]mooth | [K]inematics | [Q]uit",
         (x + 10, y + 100),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.31,
@@ -121,22 +122,24 @@ def run_inspector(
     camera_id: int = 0,
     width: int = 640,
     height: int = 480,
-    target_fps: int = 60,
+    target_fps: int = 30,
     benchmark_synthetic: bool = False,
     max_frames: Optional[int] = None,
     headless: bool = False,
     enable_smoothing: bool = True,
     enhance_lighting: bool = False,
     sharpen_finger_edges: bool = False,
-    anti_blur_mode: bool = True,
+    anti_blur_mode: bool = False,
+    max_num_hands: int = 2,
+    enable_face_tracking: bool = True,
     preferred_backend: str = "auto",
 ) -> None:
     """Main execution loop for live camera inspection or synthetic benchmarking."""
     print("=" * 70)
-    print("  SIGN LANGUAGE TRANSLATION - PHASE 3.0 HIGH-VELOCITY DISAMBIGUATION HUD")
+    print("  SIGNVISION v0.4.0 - REAL-TIME HAND & FACE TRACKING HUD (v4_182)")
     print("=" * 70)
     print(f"Mode: {'SYNTHETIC BENCHMARK' if benchmark_synthetic else f'CAMERA {camera_id}'}")
-    print(f"Native Resolution: {width}x{height} @ {target_fps} FPS | Anti-Blur: {anti_blur_mode}")
+    print(f"Native Resolution: {width}x{height} @ {target_fps} FPS | Anti-Blur: {anti_blur_mode} | Face: {enable_face_tracking}")
     print(f"1-Euro Smoothing: {enable_smoothing} | Preferred Backend: {preferred_backend}")
 
     can_display = not headless and (os.environ.get("DISPLAY") is not None or sys.platform == "win32")
@@ -145,7 +148,7 @@ def run_inspector(
     print("-" * 70)
 
     tracker = SignHandTracker(
-        max_num_hands=2,
+        max_num_hands=max_num_hands,
         min_detection_confidence=0.40,
         min_presence_confidence=0.35,
         min_tracking_confidence=0.35,
@@ -158,6 +161,7 @@ def run_inspector(
         enforce_bone_rigidity=False,
         max_coast_frames=1,
         preferred_backend=preferred_backend,
+        enable_face_tracking=enable_face_tracking,
     )
     print(f"Active Vision Engine: {tracker.active_backend_name.upper()} (Inference width: {width}px)")
 
@@ -184,7 +188,8 @@ def run_inspector(
     fps_history = []
     latency_history = []
     show_kinematics = True
-    window_name = "SignVision 3.0 - High-Velocity Hand Disambiguation HUD"
+    show_face = enable_face_tracking
+    window_name = "SignVision v0.4.0 - Real-Time Hand & Face Tracking HUD"
 
     display_w = max(640, min(1280, width * 3 // 2 if width <= 640 else width))
     display_h = max(480, min(960, height * 3 // 2 if height <= 480 else height))
@@ -198,16 +203,18 @@ def run_inspector(
 
     try:
         while True:
+            frame_ts_ms: Optional[float] = None
             if benchmark_synthetic:
                 frame_bgr = generate_synthetic_hand_frame(width, height, frame_idx)
             else:
                 assert cam is not None
-                ok, frame_bgr, new_idx, _ = cam.read_new_frame(last_consumed_index=last_consumed_idx, timeout=0.1)
+                ok, frame_bgr, new_idx, frame_ts = cam.read_new_frame(last_consumed_index=last_consumed_idx, timeout=0.2)
                 if not ok or frame_bgr is None:
                     continue
                 last_consumed_idx = new_idx
+                frame_ts_ms = frame_ts * 1000.0
 
-            result = tracker.process_frame(frame_bgr)
+            result = tracker.process_frame(frame_bgr, timestamp_ms=frame_ts_ms)
             latency_history.append(result.inference_latency_ms)
 
             cam_fps = cam.hardware_fps if cam is not None else 0.0
@@ -217,6 +224,7 @@ def run_inspector(
                 draw_hud=True,
                 camera_fps=cam_fps,
                 draw_kinematics=show_kinematics,
+                show_face=show_face,
             )
             render_feature_vector_hud(annotated, result.feature_vector)
 
@@ -271,6 +279,9 @@ def run_inspector(
                 elif key in (ord("k"), ord("K")):
                     show_kinematics = not show_kinematics
                     print(f"Toggled Biomechanical Kinematics Dashboard: {'ON' if show_kinematics else 'OFF'}")
+                elif key in (ord("f"), ord("F")):
+                    show_face = not show_face
+                    print(f"Toggled Face & Hand-Face Proximity Overlay: {'ON' if show_face else 'OFF'}")
                 elif key in (ord("n"), ord("N")):
                     print("\n" + "=" * 50)
                     print(f"FEATURE VECTOR SNAPSHOT (Frame #{result.frame_index}):")
@@ -295,7 +306,7 @@ def run_inspector(
             cv2.destroyAllWindows()
 
     print("\n" + "=" * 70)
-    print("  SESSION BENCHMARK REPORT (PHASE 3.0)")
+    print("  SESSION BENCHMARK REPORT (SignVision v0.4.0)")
     print("=" * 70)
     print(f"Total Frames Processed: {frame_idx}")
     print(f"Active Engine:          {tracker.active_backend_name.upper()}")
@@ -315,7 +326,10 @@ def main() -> None:
     parser.add_argument("--camera", type=int, default=0, help="Webcam device ID (default: 0)")
     parser.add_argument("--width", type=int, default=640, help="Frame width (default: 640)")
     parser.add_argument("--height", type=int, default=480, help="Frame height (default: 480)")
-    parser.add_argument("--fps", type=int, default=60, help="Target FPS (default: 60)")
+    parser.add_argument("--fps", type=int, default=30, help="Target FPS (default: 30)")
+    parser.add_argument("--max-hands", type=int, default=2, choices=[1, 2], help="Maximum hands to track (default: 2)")
+    parser.add_argument("--no-face", action="store_true", help="Disable facial landmarks and hand-to-face tracking")
+    parser.add_argument("--anti-blur", action="store_true", help="Enable manual fast-shutter exposure on Linux")
     parser.add_argument("--benchmark-synthetic", action="store_true", help="Run with synthetic generated frames")
     parser.add_argument("--frames", type=int, default=None, help="Stop after N frames (useful for benchmarks)")
     parser.add_argument("--headless", action="store_true", help="Run without opening GUI window")
@@ -339,6 +353,9 @@ def main() -> None:
         headless=args.headless,
         enable_smoothing=not args.no_smoothing,
         enhance_lighting=args.enhance_lighting,
+        anti_blur_mode=args.anti_blur,
+        max_num_hands=args.max_hands,
+        enable_face_tracking=not args.no_face,
         preferred_backend=args.backend,
     )
 

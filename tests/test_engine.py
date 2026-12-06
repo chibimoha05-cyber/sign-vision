@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
 
-from sign_vision.schema import TOTAL_FEATURE_DIM, FrameTrackingResult
+from sign_vision.schema import SCHEMA_VERSION, TOTAL_FEATURE_DIM, FrameTrackingResult
 from sign_vision.engine import SignHandTracker
 
 
@@ -210,8 +210,25 @@ def test_fast_motion_no_frozen_coasting() -> None:
         tracker.close()
 
 
+def test_rtmpose_lazy_loading_not_triggered_by_tasks() -> None:
+    """Verifies SignHandTracker(preferred_backend='tasks') does NOT eagerly load RTMPoseBackend."""
+    t0 = time.perf_counter()
+    with SignHandTracker(preferred_backend="tasks") as tracker:
+        elapsed = time.perf_counter() - t0
+        assert tracker.active_backend_name == "tasks"
+        assert tracker._rtmpose_backend is None
+        assert tracker._rtmpose_init_attempted is False
+        assert elapsed < 5.0, f"Lazy Tasks startup took too long: {elapsed:.2f}s"
+
+        frame = np.full((480, 640, 3), 30, dtype=np.uint8)
+        result = tracker.process_frame(frame)
+        assert result.active_backend == "tasks"
+        assert result.schema_version == SCHEMA_VERSION
+        assert result.feature_vector.shape == (182,)
+
+
 def test_rtmpose_backend_contract_compliance() -> None:
-    """Verifies that RTMPose SimCC backend initializes and produces identical 144-D feature vector contract."""
+    """Verifies that RTMPose SimCC backend initializes lazily and produces identical 154-D feature contract."""
     from sign_vision.backends import RTMPoseBackend
 
     backend = RTMPoseBackend()
@@ -225,17 +242,120 @@ def test_rtmpose_backend_contract_compliance() -> None:
 
         result = tracker.process_frame(test_frame)
         assert isinstance(result, FrameTrackingResult)
+        assert result.active_backend == "rtmpose"
+        assert result.schema_version == SCHEMA_VERSION
         assert result.feature_vector.shape == (TOTAL_FEATURE_DIM,)
         assert result.feature_vector.dtype == np.float32
 
-        switched = tracker.switch_backend("tasks")
+        tracker.switch_backend("tasks")
         assert tracker.active_backend_name in ("tasks", "solutions")
 
-        switched_back = tracker.switch_backend("rtmpose")
+        tracker.switch_backend("rtmpose")
         assert tracker.active_backend_name == "rtmpose"
 
     finally:
         tracker.close()
         backend.close()
+
+
+def test_camera_read_new_frame_blocks_until_first_frame() -> None:
+    """Verifies read_new_frame blocks on timeout when _latest_frame is None instead of busy-spinning."""
+    import threading
+    from sign_vision.capture import ThreadedCamera
+
+    cam = ThreadedCamera(device_index=0)
+    cam._is_running = True
+
+    t0 = time.perf_counter()
+    ok, frame, idx, ts = cam.read_new_frame(last_consumed_index=-1, timeout=0.12)
+    elapsed = time.perf_counter() - t0
+    assert ok is False
+    assert frame is None
+    assert idx == -1
+    assert ts == 0.0
+    assert elapsed >= 0.09, f"read_new_frame busy-spun instead of waiting (elapsed={elapsed:.4f}s)"
+
+    def _deliver_frame() -> None:
+        time.sleep(0.05)
+        with cam._condition:
+            cam._latest_frame = np.zeros((480, 640, 3), dtype=np.uint8)
+            cam._frame_index = 1
+            cam._frame_timestamp = 123.456
+            cam._condition.notify_all()
+
+    producer = threading.Thread(target=_deliver_frame, daemon=True)
+    producer.start()
+    ok2, frame2, idx2, ts2 = cam.read_new_frame(last_consumed_index=-1, timeout=0.5)
+    producer.join(timeout=1.0)
+    cam._is_running = False
+
+    assert ok2 is True
+    assert frame2 is not None and frame2.shape == (480, 640, 3)
+    assert idx2 == 1
+    assert ts2 == pytest.approx(123.456)
+
+
+def test_image_fallback_cooldown_prevents_consecutive_double_inference() -> None:
+    """Verifies IMAGE fallback enforces cooldown and ignores low_confidence when expected hands remain tracked."""
+    from types import SimpleNamespace
+
+    tracker = SignHandTracker(
+        preferred_backend="tasks",
+        enable_image_fallback=True,
+        image_fallback_cooldown_frames=5,
+    )
+    try:
+        empty_det = SimpleNamespace(hand_landmarks=[], handedness=[], hand_world_landmarks=[])
+        dummy_lm = [SimpleNamespace(x=0.5, y=0.5, z=0.0) for _ in range(21)]
+        low_conf_det = SimpleNamespace(
+            hand_landmarks=[dummy_lm],
+            handedness=[[SimpleNamespace(category_name="Right", score=0.45)]],
+            hand_world_landmarks=[dummy_lm],
+        )
+
+        video_calls = 0
+        image_calls = 0
+        video_return = [low_conf_det]
+
+        class _FakeVideo:
+            def detect_for_video(self, mp_img, ts_ms):
+                nonlocal video_calls
+                video_calls += 1
+                return video_return[0]
+
+            def close(self):
+                pass
+
+        class _FakeImage:
+            def detect(self, mp_img):
+                nonlocal image_calls
+                image_calls += 1
+                return empty_det
+
+            def close(self):
+                pass
+
+        tracker._tasks_landmarker_video = _FakeVideo()
+        tracker._tasks_landmarker_image = _FakeImage()
+
+        tracker._tracks["Right"].is_locked = True
+        tracker._tracks["Right"].coast_count = 0
+        tracker._tracks["Right"].wrist_velocity = 0.1
+
+        frame_rgb = np.zeros((480, 640, 3), dtype=np.uint8)
+
+        tracker._frame_count = 1
+        tracker._run_detection(frame_rgb, 100, frame_rgb)
+        assert image_calls == 0, "Single-frame low_confidence while expected hand is present must not fire IMAGE fallback"
+
+        video_return[0] = empty_det
+        for step in range(2, 8):
+            tracker._frame_count = step
+            tracker._run_detection(frame_rgb, step * 33, frame_rgb)
+
+        assert video_calls == 7
+        assert image_calls == 2, f"Expected fallback on frame 2 and frame 7 only (cooldown=5), got {image_calls}"
+    finally:
+        tracker.close()
 
 

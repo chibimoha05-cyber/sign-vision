@@ -33,9 +33,18 @@ env/
 .coverage
 htmlcov/
 
-# Local data & models
+# Local datasets & trained model bundles (keep official models/*.task tracked)
 data/*.csv
+data/**/*.csv
+data/**/*.manifest.json
+data/**/*.npz
+data/static/
+data/sequences/
 models/*.download.tmp
+models/**/*.joblib
+models/pilot_classifier/
+models/face_test_v4/
+models/sign_classifier*/
 
 # Archive files
 *.zip

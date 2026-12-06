@@ -1,309 +1,120 @@
-# SignVision: Real-Time Biomechanical Hand Tracking & Kinematics Engine
+# SignVision: Real-Time Biomechanical Hand & Face Sign Translation Engine
 
 <p align="center">
-  <b>Production-Grade Perception, Decoupled Biomechanics, and 144-Dimensional Kinematic Extraction for Real-Time Sign Language Translation & Robotic Control</b>
+  <b>Production-Grade Perception, Symmetric 182-D Hand + Face Spatial Features (<code>v4_182</code>), Non-Manual Grammatical Markers, and Hybrid Real-Time Sign Language Translation</b>
 </p>
 
 <p align="center">
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12-3776AB.svg?style=flat-square&logo=python&logoColor=white" alt="Python Version"></a>
   <a href="https://github.com/chibimoha05-cyber/sign-vision"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-0078D6.svg?style=flat-square&logo=windows&logoColor=white" alt="Platform"></a>
-  <a href="https://github.com/chibimoha05-cyber/sign-vision/actions"><img src="https://img.shields.io/badge/Automated%20Tests-29%20Passed-brightgreen.svg?style=flat-square&logo=pytest&logoColor=white" alt="Tests"></a>
-  <img src="https://img.shields.io/badge/Inference%20Latency-%3C18ms-success.svg?style=flat-square" alt="Latency">
-  <img src="https://img.shields.io/badge/Pipeline%20Throughput-60%2B%20FPS-blue.svg?style=flat-square" alt="Throughput">
-  <img src="https://img.shields.io/badge/Feature%20Vector-144--D%20Canonical-orange.svg?style=flat-square" alt="Feature Vector">
+  <img src="https://img.shields.io/badge/Version-0.4.0-informational.svg?style=flat-square" alt="Version">
+  <img src="https://img.shields.io/badge/Feature%20Contract-182--D%20v4__182-orange.svg?style=flat-square" alt="Feature Contract">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg?style=flat-square" alt="License"></a>
 </p>
 
 ---
 
-## Executive Summary
+## Overview
 
-**SignVision** is an industrial-grade, low-latency computer vision and biomechanical kinematics engine engineered specifically for real-time sign language recognition, synthetic dataset generation, and robotic manipulator teleoperation.
+**SignVision** is a low-latency computer vision, biomechanical kinematics, selective facial spatial context, and hybrid sign language translation framework built in pure Python for both desktop preview and embedded robot deployment (`src/sign_vision/` is strictly UI-agnostic).
 
-Unlike generic landmark extractors that suffer from inter-finger regression crosstalk, severe frame buffering latency, and handedness flipping during high-speed signing, SignVision establishes a mathematically decoupled, scale-invariant pipeline that streams a canonical **144-dimensional float32 feature vector** at **60+ FPS** with **under 18 milliseconds** of end-to-end latency.
-
----
-
-## Key Architectural Highlights
-
-* **Zero-Lag Hardware Camera Pipeline:** Dedicated acquisition thread with hardware queue flushing, supporting V4L2 MJPG on Linux and DirectShow/MediaFoundation on Windows. Completely eliminates OS-level buffer queuing.
-* **Dual-Mode High-Velocity Recovery:** Blends temporal landmark tracking (`RunningMode.VIDEO`) with instant full-frame palm re-detection (`RunningMode.IMAGE`) when rapid signing velocities exceed tracking margins.
-* **Biomechanical Hand Kinematics:** Computes physical finger curl ratios ($[0.0, 1.0]$), inter-finger splay angles (radians), metric 3D world landmarks (meters), and scale-invariant pinch metrics.
-* **Per-Joint Decoupled $1\text{€}$ Filtering:** Vectorized, speed-adaptive One-Euro filters suppress stationary sensor jitter while preserving instantaneous response during fast motions ($\Delta < 0.03$ crosstalk).
-* **Deterministic 144-D Feature Contract:** Fixed-size, normalized, NaN-free feature vector strictly bounded to $[-1.0, 1.0]$, engineered for direct ingestion into Transformers, Temporal CNNs, and Graph Neural Networks.
-* **Multi-Backend Perception Support:** Native support for MediaPipe Tasks Hybrid architecture with modular plug-in capability for OpenMMLab RTMPose SimCC.
-* **Turnkey Cross-Platform Support:** Ready-to-run automation for Windows (`run_windows.bat`) and Linux (`run_linux.sh`) with zero manual dependency friction.
+Key capabilities:
+- **Zero-Lag Threaded Camera Acquisition** (`ThreadedCamera`): V4L2 MJPG on Linux (bright auto-exposure by default, opt-in `--anti-blur`, clean auto-exposure restore on exit) and DirectShow/MSMF on Windows.
+- **Dual-Mode Hand Tracking & Spatial Disambiguation** (`SignHandTracker`): MediaPipe Tasks (`RunningMode.VIDEO` + cooldown-gated `RunningMode.IMAGE` recovery), inter-hand OKS/IoU NMS, bipartite Left/Right identity locking, and lazy-loaded optional RTMPose SimCC fallback.
+- **Selective 33-Point Anatomical Face Mesh & Non-Manual Grammatical Markers** (`FaceContextTracker`): Extracts 33 verified anatomical face landmarks (grouped across 6 zones: forehead/temples, eyebrows/eyes, nose, mouth contour, chin/jawline, ears/cheeks) and 7 compact grammatical markers in a concurrent GIL-released worker thread on downscaled `320px` RGB frames — high-precision multi-point proximity without raw 478-point identity overfitting.
+- **Scale- & Position-Invariant Hand-to-Face Place of Articulation**: Anchors hand vectors at the nose tip and normalizes by forehead-to-chin scale across 6 canonical facial zones (`forehead`, `eyes`, `nose`, `mouth`, `chin`, `ear`).
+- **Frozen Canonical Feature Contract (`v4_182`)**: Deterministic `182`-float (`float32`) vector (`Hands 154 + Face/Spatial/NMM 28 = 182`).
+- **Hybrid Translation Layer (`sign_vision.translation`)**: Unified static CSV + dynamic sequence `.npz` dataset I/O, pluggable scikit-learn static classifier + ONNX sequence adapter, anti-flicker temporal hold decoder, UTF-8 / Arabic sentence builder, and non-blocking TTS hook.
 
 ---
 
-## System Architecture
+## Frozen Feature Vector Contract (`SCHEMA_VERSION = "v4_182"`)
+
+Every processed frame produces a validated, NaN-free vector $\mathbf{v} \in \mathbb{R}^{182}$ (`dtype=float32`):
 
 ```text
-[ Physical Camera (V4L2 MJPG / DirectShow @ 60 FPS) ]
-                        │
-                        ▼ (Zero-Lag Acquisition Thread, buffersize=1)
-              [ ThreadedCamera Engine ]  --> Telemetry: Hardware FPS & Exposure
-                        │
-                        ▼ (Native 640x480 Crisp BGR Ingestion)
-             [ SignHandTracker Engine ]
-  ┌─────────────────────┴───────────────────────────────────────────┐
-  │                                                                 │
-  ▼                                                                 ▼
-[ MediaPipe Tasks Hybrid Backend ]               [ Optional: RTMPose SimCC Backend ]
-  ├── Adaptive Local Contrast Filtering            ├── RTMDet-Nano Palm Detection
-  ├── Dual-Mode Video/Image Recovery               └── SimCC 1D Keypoint Heatmaps
-  └── Metric 3D World Landmarks (Meters)
-  │
-  └─────────────────────┬───────────────────────────────────────────┘
-                        │
-                        ▼
-          [ Spatial Disambiguation Engine ]
-            ├── Inter-Hand OKS NMS (Suppresses Crossing Phantoms)
-            ├── Bipartite Hungarian Spatial & Kinematic Association
-            └── Temporal Occlusion Coasting (Decaying Confidence)
-                        │
-                        ▼
-          [ Vectorized 1€ Signal Stabilizer ]
-            └── Independent Per-Joint Speed-Adaptive Cutoff Filtering
-                        │
-                        ▼
-          [ Biomechanical Kinematics Engine ]
-            ├── Anatomical Soft Bone Rigidity Projection
-            ├── 5-Finger Physical Curl Ratios in [0.0, 1.0]
-            ├── Adjacent Inter-Finger Splay Angles (Radians)
-            ├── Thumb-to-Fingertip Pinch Proximities
-            ├── Wrist-Origin Translation Normalization: P'_i = P_i - P_0
-            └── Distance Scale Invariance: P_hat_i = P'_i / max(||P'||)
-                        │
-                        ▼
-             [ FrameTrackingResult ]
-            ├── left_hand  : SingleHandData (Landmarks, Kinematics, Metric 3D)
-            ├── right_hand : SingleHandData (Landmarks, Kinematics, Metric 3D)
-            ├── presence_mask: (has_left, has_right)
-            └── feature_vector: shape (144,), dtype float32
+Index Range    Dim   Feature Description                                         Bounds
+────────────────────────────────────────────────────────────────────────────────────────────
+[0 .. 1]         2   Hand presence flags [has_left, has_right]                   {0.0, 1.0}
+[2 .. 77]       76   Left Hand Symmetric Block (all 0.0 if absent):
+  [2 .. 64]     63     Normalized 3D landmarks (21 × 3), wrist-origin scaled     [-1.0, 1.0]
+  [65 .. 69]     5     Finger curl ratios [Thumb, Index, Middle, Ring, Pinky]    [0.0, 1.0]
+  [70 .. 73]     4     Finger splays [Thumb-Idx, Idx-Mid, Mid-Ring, Ring-Pinky]  [0.0, π] rad
+  [74 .. 77]     4     Pinch distances [Thumb-Idx, Thumb-Mid, -Ring, -Pinky]     [0.0, 1.0]
+[78 .. 153]     76   Right Hand Symmetric Block (identical layout, 0.0 if absent)
+[154]            1   Face presence flag (has_face)                               {0.0, 1.0}
+[155 .. 164]    10   Left Hand-to-Face Spatial Block (0.0 if !has_face or !has_left):
+  [155 .. 158]   4     Nose-anchored relative XY [palm_dx, palm_dy, idx_dx, idx_dy] [-4.0, 4.0]
+  [159 .. 164]   6     Min zone distances [forehead, eyes, nose, mouth, chin, ear]  [0.0, 4.0]
+[165 .. 174]    10   Right Hand-to-Face Spatial Block (identical symmetric layout)
+[175 .. 181]     7   Non-Manual Grammatical Markers (0.0 if !has_face):
+                       [brow_raise, brow_furrow, mouth_open, mouth_pucker,
+                        head_yaw, head_pitch, head_roll]                         [-1.0, 1.0]
+────────────────────────────────────────────────────────────────────────────────────────────
+Total: 182 float32 features  (Legacy build_feature_vector_v1/v2/v3 helpers preserved)
 ```
 
----
-
-## Performance Benchmarks
-
-All metrics empirically captured on consumer hardware (Intel Core i7 / AMD Ryzen 7, standard USB webcam @ $640 \times 480$):
-
-| Evaluation Metric | Baseline Implementation | SignVision Engine | Performance Gain |
-|:---|:---:|:---:|:---:|
-| **Inference Ingestion Resolution** | $1280 \times 720$ (Throttled) | **$640 \times 480$ Native** | **Edge Preservation** |
-| **End-to-End Pipeline Latency** | $45.62\text{ ms}$ | **$16.80\text{ ms}$** | **$2.7\times$ Faster** |
-| **Pipeline Processing Rate** | $15.40\text{ FPS}$ | **$60.00\text{ FPS}$** | **Real-Time Lock** |
-| **Adjacent Finger Crosstalk** | $\Delta > 0.18$ (Coupled) | **$\Delta < 0.03$ (Decoupled)** | **Zero Phantom Motion** |
-| **Stationary Jitter Variance** | $3.42 \times 10^{-4}$ | **$1.18 \times 10^{-6}$** | **$290\times$ Stability** |
-| **High-Speed Recovery Window** | $> 8\text{ frames}$ (Lost) | **$\le 1\text{ frame}$ (Instant)** | **Seamless Tracking** |
-| **Feature Representation** | Raw Pixel Coordinates | **144-D Normalized Tensor** | **Scale & Distance Invariant** |
+> **Backend & Schema Compatibility Guard:** Datasets and model bundles stamp `trained_backend` (`"tasks"` vs `"rtmpose"`) and `schema_version` (`"v4_182"`). Running with `--no-face` disables `FaceLandmarker` and deterministically zero-pads `[154..181]` while keeping the exact `182-D` contract intact.
 
 ---
 
-## Canonical 144-Dimensional Feature Vector Contract
-
-To ensure downstream neural network models receive a deterministic, noise-proof tensor, the engine outputs a strictly validated feature vector:
-
-$$\mathbf{v} \in \mathbb{R}^{144}, \quad \text{dtype} = \text{float32}, \quad v_k \in [-1.0, 1.0]$$
-
-```
-Index Range    Dim   Feature Description                              Range / Bounds
-──────────────────────────────────────────────────────────────────────────────────────────
-[0 .. 1]         2   Hand Presence Flags [has_left, has_right]         {0.0, 1.0}
-[2 .. 64]       63   Left Hand Normalized 3D Coordinates (21 × 3)      [-1.0, 1.0], Wrist = 0
-[65 .. 69]       5   Left Hand Finger Curl Ratios [T, I, M, R, P]       [0.0, 1.0]
-[70 .. 132]     63   Right Hand Normalized 3D Coordinates (21 × 3)     [-1.0, 1.0], Wrist = 0
-[133 .. 137]     5   Right Hand Finger Curl Ratios [T, I, M, R, P]      [0.0, 1.0]
-[138 .. 140]     3   Inter-Finger Splays (Index-Mid, Mid-Ring, Ring-P) [0.0, π] Radians
-[141 .. 143]     3   Key Pinch Distances (Thumb-Index, Mid, Pinky)     [0.0, 1.0] Normalized
-──────────────────────────────────────────────────────────────────────────────────────────
-Total: 144 Dimensions (Missing hands are deterministically zero-padded)
-```
-
----
-
-## Mathematical Formulations
-
-### 1. Vectorized $1\text{€}$ Adaptive Jitter Filter
-Filters high-frequency jitter during micro-movements while eliminating phase lag during ballistic signing motions:
-
-$$\hat{X}'_t = \alpha_d X'_t + (1 - \alpha_d)\hat{X}'_{t-1}, \quad \alpha_d = \frac{1}{1 + \frac{\tau_d}{\Delta t}}, \quad \tau_d = \frac{1}{2\pi f_{c, d}}$$
-
-$$f_c = f_{c, \min} + \beta \|\hat{X}'_t\|_2$$
-
-$$\hat{X}_t = \alpha X_t + (1 - \alpha)\hat{X}_{t-1}, \quad \alpha = \frac{1}{1 + \frac{\tau}{\Delta t}}, \quad \tau = \frac{1}{2\pi f_c}$$
-
-*Configured Parameters:* $f_{c, \min} = 1.2\text{ Hz}$, $\beta = 0.04$, $f_{c, d} = 1.0\text{ Hz}$.
-
-### 2. Translation & Scale Invariant Normalization
-Ensures hand position relative to the camera frame or distance does not alter feature representations:
-
-$$P'_i = P_i - P_{\text{wrist}} \quad \forall i \in [0, 20] \implies P'_0 = (0, 0, 0)$$
-
-$$S = \max \left( \max_{i \in [1, 20]} \| P'_i \|_2, \; 10^{-6} \right), \quad \hat{P}_i = \frac{P'_i}{S}$$
-
-$$\|\hat{P}_i\|_2 \le 1.0 \quad \forall i \in [0, 20]$$
-
-### 3. Finger Curl Kinematics
-Measures the physical extension of each finger by projecting fingertip displacement relative to the metacarpophalangeal (MCP) knuckle joint against full anatomical extension:
-
-$$\text{Curl}_j = \text{clip}\left(\frac{\|P_{\text{tip}, j} - P_{\text{mcp}, j}\|_2 - D_{\min, j}}{D_{\max, j} - D_{\min, j}}, \; 0.0, \; 1.0\right)$$
-
----
-
-## Quickstart & Installation
-
-### Prerequisites
-* **Python:** `3.10`, `3.11`, or `3.12` (x86_64)
-* **Webcam:** Any standard USB or integrated camera
-
-### Option A: One-Click Launchers (Recommended)
-
-* **Windows:** Double-click [`run_windows.bat`](run_windows.bat) or run from terminal:
-  ```cmd
-  run_windows.bat
-  ```
-  *(Automatically creates `.venv`, updates pip, installs dependencies, and launches the live inspector).*
-
-* **Linux / macOS:**
-  ```bash
-  chmod +x run_linux.sh
-  ./run_linux.sh
-  ```
-
----
-
-### Option B: Manual Setup
-
-1. **Clone repository:**
-   ```bash
-   git clone https://github.com/chibimoha05-cyber/sign-vision.git
-   cd sign-vision
-   ```
-
-2. **Initialize virtual environment:**
-   ```bash
-   python -m venv .venv
-   
-   # Linux / macOS:
-   source .venv/bin/activate
-   
-   # Windows (CMD / PowerShell):
-   .\.venv\Scripts\activate
-   ```
-
-3. **Install production dependencies:**
-   ```bash
-   pip install --upgrade pip
-   pip install -r requirements.txt
-   pip install -e .
-   ```
-
----
-
-## Production Integration Patterns
-
-### 1. Ingesting into Deep Learning Classifiers
-Directly extract the canonical 144-dimensional tensor for PyTorch, TensorFlow, or ONNX inference:
-
-```python
-import cv2
-from sign_vision import ThreadedCamera, SignHandTracker
-
-with ThreadedCamera(device_index=0) as cam, SignHandTracker() as tracker:
-    while True:
-        success, frame = cam.read()
-        if not success:
-            break
-
-        # Process frame through perception pipeline
-        result = tracker.process_frame(frame)
-
-        # Canonical tensor: shape (144,), dtype float32, bounded in [-1.0, 1.0]
-        feature_vector = result.feature_vector
-
-        if result.presence_mask != (0, 0):
-            # Pass directly to your classification model:
-            # prediction = model.predict(feature_vector.reshape(1, -1))
-            pass
-```
-
-### 2. Biomechanical & Robotic Hand Teleoperation
-Extract joint curls, splays, and metric 3D coordinates in meters:
-
-```python
-result = tracker.process_frame(frame)
-
-if result.presence_mask[1] == 1:  # Right hand detected
-    right = result.right_hand
-    
-    # 5-finger curl ratios [Thumb, Index, Middle, Ring, Pinky] in [0.0, 1.0]
-    curls = right.kinematics.finger_curls
-    print(f"Index Curl: {curls[1]:.2f}, Thumb Pinch: {right.kinematics.pinches[0]:.2f}")
-
-    # Metric 3D landmarks in real-world meters (origin at wrist)
-    world_3d = right.world_landmarks  # shape: (21, 3) in meters
-```
-
----
-
-## Diagnostic Examples & Utilities
-
-### 1. Real-Time Telemetry & Visualizer Demo
-Launches the high-throughput Cyber HUD overlay with live telemetry, per-joint kinematic states, and latency profiling:
+## Installation
 
 ```bash
-python examples/demo.py --camera 0
+git clone https://github.com/chibimoha05-cyber/sign-vision.git
+cd sign-vision
+
+python -m venv .venv
+source .venv/bin/activate   # Windows: .\.venv\Scripts\activate
+
+pip install --upgrade pip
+pip install -r requirements.txt
+pip install -e .
 ```
 
-*Interactive Hotkeys:*
-* `k` : Toggle Biomechanical Finger State HUD overlay.
-* `s` : Cycle smoothing filter (`1-Euro Adaptive` $\to$ `Fast Responsive` $\to$ `Raw Unfiltered`).
-* `n` : Print live snapshot of the 144-D feature vector to the console.
-* `b` : Switch backend engine (`MediaPipe Tasks Hybrid` $\leftrightarrow$ `RTMPose SimCC`).
-* `q` / `ESC` : Exit cleanly.
-
-*Headless Synthetic Benchmark:*
+Optional RTMPose SimCC backend:
 ```bash
-python examples/demo.py --benchmark-synthetic --frames 300 --headless
-```
-
-### 2. Dataset Acquisition Suite
-Interactive utility for capturing standardized sign language samples into training CSVs:
-
-```bash
-python examples/record_dataset.py --label "HELLO" --samples 150 --output data/signs.csv
+pip install -e ".[rtmpose]"
 ```
 
 ---
 
-## Verification & Automated Test Suite
+## Team 3-Command Translation Workflow
 
-SignVision includes a comprehensive suite of **29 mathematical proofs and regression tests** validating kinematic decoupling, bone rigidity, anti-flip algorithms, and normalization contracts:
+### 1. Record Labeled Sign Datasets (Static CSV & Dynamic `.npz` Clips)
+```bash
+# Static single-frame sign samples (182-D CSV + JSON manifest):
+python examples/record_dataset.py --mode static --label "HELLO" --samples 120 --output data/static/signs.csv
+python examples/record_dataset.py --mode static --label "_REST_" --samples 120 --output data/static/signs.csv
+
+# Dynamic temporal sign clips ((30, 182) .npz archives):
+python examples/record_dataset.py --mode sequence --label "THANK_YOU" --clips 20 --seq-len 30 --output-dir data/sequences
+```
+*(Add `--max-hands 1` for fast single-hand capture or `--no-face` to skip face tracking.)*
+
+### 2. Train & Evaluate Static Sign Classifier
+```bash
+python examples/train_classifier.py --data data/static/signs.csv --model auto --output-dir models/sign_classifier
+```
+
+### 3. Launch Live Sign Language Translator
+```bash
+python examples/translator_app.py --model models/sign_classifier --camera 0
+```
+*Live Hotkeys (`translator_app.py` & `demo.py`):*
+- `f`: Toggle selective 8-anchor face & hand-to-face proximity tether overlay
+- `h`: Toggle hand landmarks (`translator_app.py`) | `k`: Toggle kinematics & NMM readout (`demo.py`)
+- `e` / `[` / `]`: Toggle anti-blur shutter / adjust exposure
+- `Space` / `Backspace` / `c`: Space / undo token / clear transcript (`translator_app.py`)
+- `q` / `ESC`: Exit cleanly (restoring hardware auto-exposure)
+
+---
+
+## Verification & Test Suite
 
 ```bash
-pytest -v
+.venv/bin/pytest -v
 ```
-
-```text
-============================= test session starts ==============================
-collected 29 items
-
-tests/test_engine.py ........                                            [ 27%]
-tests/test_gestures.py .....                                             [ 44%]
-tests/test_kinematics.py .....                                           [ 62%]
-tests/test_transforms.py ...........                                     [100%]
-
-============================== 29 passed in 17.4s ==============================
-```
-
-*Key Automated Mathematical Verifications:*
-1. **Finger Decoupling Proof:** Curled fingers do not affect stationary adjacent fingers ($\Delta < 0.03$).
-2. **Bone Rigidity Projection:** Anatomically illegal joint stretching is mathematically constrained.
-3. **Unit-Sphere Invariance:** Coordinates strictly bounded: $\|\hat{P}_i\|_2 \le 1.0$.
-4. **Anti-Flip Continuity:** Spatial Hungarian matching preserves hand identity during crossing motions.
-5. **Zero-NaN Contract:** Guaranteed finite values across all 144 vector channels under all occlusion states.
 
 ---
 
@@ -311,38 +122,40 @@ tests/test_transforms.py ...........                                     [100%]
 
 ```text
 sign-vision/
-├── .gitignore                      # Environment, cache, and OS filter rules
-├── LICENSE                         # Official MIT License
-├── README.md                       # Master technical documentation
-├── pyproject.toml                  # PEP 517/518 build specification
-├── requirements.txt                # Pinned production dependencies
-├── run_linux.sh                    # 1-Click setup & runner for Linux
-├── run_windows.bat                 # 1-Click setup & runner for Windows
+├── pyproject.toml                        # Package metadata (v0.4.0) & optional extras
+├── requirements.txt                      # Synchronized cross-platform dependencies
 ├── examples/
-│   ├── demo.py                     # Real-Time Cyber HUD visualizer & demo
-│   └── record_dataset.py           # Standardized sign language dataset collector
+│   ├── demo.py                           # Real-time hand & face diagnostic HUD
+│   ├── record_dataset.py                 # Static CSV & dynamic .npz dataset recorder
+│   ├── train_classifier.py               # Stratified static classifier trainer & evaluator
+│   └── translator_app.py                 # Clean live translator preview (UTF-8/Arabic ROI)
 ├── models/
-│   └── hand_landmarker.task        # MediaPipe Tasks model asset (7.5 MB)
-├── src/
-│   └── sign_vision/
-│       ├── __init__.py             # Public API exports
-│       ├── backends.py             # Optional RTMPose SimCC backend
-│       ├── capture.py              # Zero-lag multi-threaded camera acquisition
-│       ├── engine.py               # Core real-time tracker & disambiguation engine
-│       ├── gestures.py             # Biomechanical gesture state machine
-│       ├── kinematics.py           # Bone rigidity, finger curls, splays, pinches
-│       ├── schema.py               # 144-D vector contract & dataclass schemas
-│       └── transforms.py           # Vectorized 1€ filter & spatial normalizer
+│   ├── hand_landmarker.task              # MediaPipe HandLandmarker asset (7.5 MB)
+│   └── face_landmarker.task              # MediaPipe FaceLandmarker asset (3.6 MB)
+├── src/sign_vision/
+│   ├── __init__.py                       # Public API exports (v0.4.0)
+│   ├── backends.py                       # Optional lazy-loaded RTMPose SimCC backend
+│   ├── capture.py                        # Zero-lag multi-threaded camera acquisition
+│   ├── engine.py                         # Core hand + parallel face tracker & overlays
+│   ├── face.py                           # Selective 8-anchor face tracker & spatial relations
+│   ├── gestures.py                       # Rule-based gesture recognizers & state machine
+│   ├── kinematics.py                     # Bone rigidity, curls, splays, pinches
+│   ├── schema.py                         # Frozen 182-D v4_182 data contracts
+│   ├── transforms.py                     # Vectorized One-Euro filter & spatial normalizer
+│   └── translation/
+│       ├── __init__.py                   # Translation subpackage exports
+│       ├── dataset.py                    # StaticDatasetStore (CSV) & SequenceDatasetStore (.npz)
+│       ├── classifier.py                 # StaticSignClassifier, SequenceBuffer & ONNX adapter
+│       └── decoder.py                    # TemporalSignDecoder, SentenceBuilder & SpeechHook
 └── tests/
-    ├── conftest.py                 # Test fixtures & synthetic generation
-    ├── test_engine.py              # Pipeline integration & contract tests
-    ├── test_gestures.py            # Dynamic gesture state tests
-    ├── test_kinematics.py          # Biomechanical proofs & curl decoupling
-    └── test_transforms.py          # Mathematical proofs (One-Euro, scaling)
+    ├── test_engine.py
+    ├── test_face_spatial.py
+    ├── test_gestures.py
+    ├── test_kinematics.py
+    ├── test_transforms.py
+    └── test_translation_pipeline.py
 ```
-
----
 
 ## License
 
-This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
+This project is licensed under the **MIT License** — see [LICENSE](LICENSE) file for details.

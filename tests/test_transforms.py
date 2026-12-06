@@ -15,6 +15,7 @@ from sign_vision.schema import (
     SingleHandData,
     build_feature_vector,
     build_feature_vector_v1,
+    build_feature_vector_v2,
 )
 from sign_vision.transforms import (
     HandStabilizer,
@@ -145,7 +146,7 @@ def test_bounding_box_computation() -> None:
 
 
 def test_feature_vector_contracts(synthetic_hand_skeleton: np.ndarray) -> None:
-    """Validates the strict 144-float feature vector contract across 0-hand, 1-hand, and 2-hand cases."""
+    """Validates the symmetric 154-float feature vector contract across 0-hand, 1-hand, and 2-hand cases."""
     norm = normalize_landmarks(synthetic_hand_skeleton)
     px = np.zeros((21, 2), dtype=np.int32)
     bbox = (0, 0, 100, 100)
@@ -170,6 +171,7 @@ def test_feature_vector_contracts(synthetic_hand_skeleton: np.ndarray) -> None:
 
     vec_none = build_feature_vector(None, None)
     assert vec_none.shape == (TOTAL_FEATURE_DIM,)
+    assert vec_none.shape == (182,)
     assert vec_none.dtype == np.float32
     assert not np.any(np.isnan(vec_none))
     assert not np.any(np.isinf(vec_none))
@@ -182,24 +184,26 @@ def test_feature_vector_contracts(synthetic_hand_skeleton: np.ndarray) -> None:
     assert vec_left[0] == 1.0
     assert vec_left[1] == 0.0
     np.testing.assert_allclose(vec_left[2:65], norm.reshape(-1))
-    np.testing.assert_allclose(vec_left[70:138], 0.0)
+    np.testing.assert_allclose(vec_left[78:154], 0.0)
 
     vec_right = build_feature_vector(None, right_hand)
     assert vec_right.shape == (TOTAL_FEATURE_DIM,)
     assert vec_right[0] == 0.0
     assert vec_right[1] == 1.0
-    np.testing.assert_allclose(vec_right[2:70], 0.0)
-    np.testing.assert_allclose(vec_right[70:133], norm.reshape(-1))
+    np.testing.assert_allclose(vec_right[2:78], 0.0)
+    np.testing.assert_allclose(vec_right[78:141], norm.reshape(-1))
 
     vec_both = build_feature_vector(left_hand, right_hand)
     assert vec_both.shape == (TOTAL_FEATURE_DIM,)
     assert vec_both[0] == 1.0
     assert vec_both[1] == 1.0
     np.testing.assert_allclose(vec_both[2:65], norm.reshape(-1))
-    np.testing.assert_allclose(vec_both[70:133], norm.reshape(-1))
+    np.testing.assert_allclose(vec_both[78:141], norm.reshape(-1))
 
     vec_v1 = build_feature_vector_v1(left_hand, right_hand)
     assert vec_v1.shape == (128,)
+    vec_v2 = build_feature_vector_v2(left_hand, right_hand)
+    assert vec_v2.shape == (144,)
 
 
 def test_adaptive_ema_stabilizer(synthetic_hand_skeleton: np.ndarray) -> None:

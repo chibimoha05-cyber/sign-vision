@@ -7,6 +7,7 @@ identity association.
 
 from __future__ import annotations
 
+from concurrent.futures import Future, ThreadPoolExecutor
 import logging
 import os
 from pathlib import Path
@@ -19,12 +20,23 @@ import numpy as np
 from dataclasses import dataclass
 from sign_vision.schema import (
     LANDMARK_COUNT,
+    SCHEMA_VERSION,
     TOTAL_FEATURE_DIM,
     FEATURE_DIM_V1,
     FEATURE_DIM_V2,
+    FEATURE_DIM_V3,
+    FEATURE_DIM_V4,
+    FaceContextData,
     FrameTrackingResult,
+    HandFaceRelation,
     SingleHandData,
     build_feature_vector,
+)
+from sign_vision.face import (
+    FACE_KEY_LOCAL_INDICES,
+    FACE_WIREFRAME_CONNECTIONS,
+    FaceContextTracker,
+    compute_hand_face_relation,
 )
 from sign_vision.kinematics import (
     FINGER_NAMES,
@@ -108,11 +120,18 @@ class SignHandTrackerOptions:
     enhance_lighting: bool = False
     sharpen_finger_edges: bool = False
     static_image_mode_on_drift: bool = True
+    enable_image_fallback: bool = True
+    image_fallback_cooldown_frames: int = 5
     max_coast_frames: int = 1
     enforce_bone_rigidity: bool = False
     preferred_backend: Literal["auto", "tasks", "solutions", "mediapipe", "rtmpose"] = "auto"
     alpha_slow: float = 0.45
     alpha_fast: float = 0.85
+    enable_face_tracking: bool = True
+    face_model_path: Optional[str] = "models/face_landmarker.task"
+    face_inference_width: int = 320
+    face_cadence: int = 1
+    parallel_face_inference: bool = True
 
 
 class _HandTrackState:
@@ -169,14 +188,21 @@ class SignHandTracker:
         enhance_lighting: bool = False,
         sharpen_finger_edges: bool = False,
         static_image_mode_on_drift: bool = True,
+        enable_image_fallback: bool = True,
+        image_fallback_cooldown_frames: int = 5,
         max_coast_frames: int = 1,
         enforce_bone_rigidity: bool = False,
         preferred_backend: Literal["auto", "tasks", "solutions", "mediapipe", "rtmpose"] = "auto",
         alpha_slow: float = 0.45,
         alpha_fast: float = 0.85,
+        enable_face_tracking: bool = True,
+        face_model_path: Optional[str] = "models/face_landmarker.task",
+        face_inference_width: int = 320,
+        face_cadence: int = 1,
+        parallel_face_inference: bool = True,
         options: Optional[SignHandTrackerOptions] = None,
     ) -> None:
-        """Initializes the hand tracking engine and underlying inference backends."""
+        """Initializes the hand & face tracking engine and underlying inference backends."""
         if options is not None:
             self.model_path = options.model_path
             self.max_num_hands = options.max_num_hands
@@ -189,11 +215,18 @@ class SignHandTracker:
             self.enhance_lighting = options.enhance_lighting
             self.sharpen_finger_edges = options.sharpen_finger_edges
             self.static_image_mode_on_drift = options.static_image_mode_on_drift
+            self.enable_image_fallback = options.enable_image_fallback
+            self.image_fallback_cooldown_frames = max(0, int(options.image_fallback_cooldown_frames))
             self.max_coast_frames = int(options.max_coast_frames)
             self.enforce_bone_rigidity = options.enforce_bone_rigidity
             preferred_backend = options.preferred_backend
             alpha_slow = options.alpha_slow
             alpha_fast = options.alpha_fast
+            self.enable_face_tracking = bool(options.enable_face_tracking)
+            self.face_model_path = options.face_model_path
+            self.face_inference_width = int(options.face_inference_width)
+            self.face_cadence = max(1, int(options.face_cadence))
+            self.parallel_face_inference = bool(options.parallel_face_inference)
         else:
             self.model_path = model_path
             self.max_num_hands = max_num_hands
@@ -205,8 +238,15 @@ class SignHandTracker:
             self.enhance_lighting = enhance_lighting
             self.sharpen_finger_edges = sharpen_finger_edges
             self.static_image_mode_on_drift = static_image_mode_on_drift
+            self.enable_image_fallback = enable_image_fallback
+            self.image_fallback_cooldown_frames = max(0, int(image_fallback_cooldown_frames))
             self.max_coast_frames = int(max_coast_frames)
             self.enforce_bone_rigidity = enforce_bone_rigidity
+            self.enable_face_tracking = bool(enable_face_tracking)
+            self.face_model_path = face_model_path
+            self.face_inference_width = int(face_inference_width)
+            self.face_cadence = max(1, int(face_cadence))
+            self.parallel_face_inference = bool(parallel_face_inference)
 
         self.stabilizer: Optional[HandStabilizer] = (
             HandStabilizer(
@@ -233,17 +273,29 @@ class SignHandTracker:
         self._last_timestamp_ms: int = 0
         self.active_backend_name: str = "none"
         self.redetect_trigger_count: int = 0
+        self._last_image_fallback_frame: int = -10_000
 
         self._tasks_landmarker_video: Any = None
         self._tasks_landmarker_image: Any = None
         self._solutions_hands: Any = None
         self._rtmpose_backend: Optional[RTMPoseBackend] = None
+        self._rtmpose_init_attempted: bool = False
 
-        try:
-            self._rtmpose_backend = RTMPoseBackend()
-        except Exception as e:
-            logger.debug("RTMPose backend could not be pre-initialized: %s", e)
-            self._rtmpose_backend = None
+        self._face_tracker: Optional[FaceContextTracker] = None
+        self._face_executor: Optional[ThreadPoolExecutor] = None
+        self._cached_face: Optional[FaceContextData] = None
+
+        if self.enable_face_tracking:
+            self._face_tracker = FaceContextTracker(
+                model_path=self.face_model_path,
+                face_inference_width=self.face_inference_width,
+                enable_smoothing=self.enable_smoothing,
+            )
+            if self.parallel_face_inference and self._face_tracker.is_available:
+                self._face_executor = ThreadPoolExecutor(
+                    max_workers=1,
+                    thread_name_prefix="SignVisionFace",
+                )
 
         self._init_backend(preferred_backend)
 
@@ -251,12 +303,27 @@ class SignHandTracker:
     def _tasks_landmarker(self) -> Any:
         return self._tasks_landmarker_video
 
+    def _ensure_rtmpose_backend(self) -> Optional[RTMPoseBackend]:
+        """Lazily instantiates RTMPoseBackend only when explicitly requested or required."""
+        if self._rtmpose_backend is None and not self._rtmpose_init_attempted:
+            self._rtmpose_init_attempted = True
+            try:
+                self._rtmpose_backend = RTMPoseBackend()
+            except Exception as e:
+                logger.warning("RTMPose backend could not be initialized: %s", e)
+                self._rtmpose_backend = None
+
+        if self._rtmpose_backend is not None and self._rtmpose_backend.is_available:
+            return self._rtmpose_backend
+        return None
+
     def _init_backend(self, preferred: str) -> None:
         """Initializes vision backend with automatic fallback."""
         pref = preferred.lower()
 
         if pref == "rtmpose":
-            if self._rtmpose_backend is not None and self._rtmpose_backend.is_available:
+            backend = self._ensure_rtmpose_backend()
+            if backend is not None:
                 self.active_backend_name = "rtmpose"
                 logger.info("Initialized RTMPose SimCC hand tracking backend successfully.")
                 return
@@ -321,7 +388,8 @@ class SignHandTracker:
             except Exception as e:
                 logger.warning("MediaPipe Tasks backend initialization failed (%s). Falling back to RTMPose.", e)
 
-        if self._rtmpose_backend is not None and self._rtmpose_backend.is_available:
+        backend = self._ensure_rtmpose_backend()
+        if backend is not None:
             self.active_backend_name = "rtmpose"
             logger.info("Falling back to RTMPose backend.")
             return
@@ -333,14 +401,15 @@ class SignHandTracker:
         """Dynamically switches tracking backend between MediaPipe Tasks Hybrid and RTMPose SimCC."""
         if backend is None:
             if self.active_backend_name in ("tasks", "solutions", "mediapipe"):
-                target = "rtmpose" if (self._rtmpose_backend and self._rtmpose_backend.is_available) else "tasks"
+                target = "rtmpose"
             else:
                 target = "tasks"
         else:
             target = backend.lower()
 
         if target == "rtmpose":
-            if self._rtmpose_backend is not None and self._rtmpose_backend.is_available:
+            rtmpose = self._ensure_rtmpose_backend()
+            if rtmpose is not None:
                 self.active_backend_name = "rtmpose"
                 logger.info("Switched active backend to RTMPose SimCC.")
             else:
@@ -455,6 +524,23 @@ class SignHandTracker:
             small_bgr = self._apply_edge_sharpening(small_bgr)
 
         rgb_frame = np.ascontiguousarray(cv2.cvtColor(small_bgr, cv2.COLOR_BGR2RGB))
+
+        face_active = (
+            self.enable_face_tracking
+            and self._face_tracker is not None
+            and self._face_tracker.is_available
+        )
+        run_face_this_frame = face_active and ((self._frame_count - 1) % self.face_cadence == 0)
+        face_future: Optional[Future[Tuple[Optional[FaceContextData], float]]] = None
+
+        if run_face_this_frame and self._face_executor is not None and self._face_tracker is not None:
+            face_future = self._face_executor.submit(
+                self._face_tracker.process_frame,
+                rgb_frame,
+                cur_timestamp_ms,
+                (full_h, full_w),
+            )
+
         raw_detections = self._run_detection(rgb_frame, cur_timestamp_ms, small_bgr)
 
         left_det, right_det = self._associate_and_stabilize_hands(raw_detections, timestamp_sec)
@@ -462,8 +548,38 @@ class SignHandTracker:
         left_hand = self._build_hand_data(left_det, "Left", (full_h, full_w), timestamp_sec)
         right_hand = self._build_hand_data(right_det, "Right", (full_h, full_w), timestamp_sec)
 
+        face_data: Optional[FaceContextData] = None
+        face_latency_ms = 0.0
+        if face_future is not None:
+            face_data, face_latency_ms = face_future.result()
+            self._cached_face = face_data
+        elif run_face_this_frame and self._face_tracker is not None:
+            face_data, face_latency_ms = self._face_tracker.process_frame(
+                rgb_frame, cur_timestamp_ms, (full_h, full_w)
+            )
+            self._cached_face = face_data
+        elif face_active:
+            face_data = self._cached_face
+
+        left_face_rel: Optional[HandFaceRelation] = (
+            compute_hand_face_relation(left_hand, face_data, (full_h, full_w))
+            if (left_hand is not None and face_data is not None)
+            else None
+        )
+        right_face_rel: Optional[HandFaceRelation] = (
+            compute_hand_face_relation(right_hand, face_data, (full_h, full_w))
+            if (right_hand is not None and face_data is not None)
+            else None
+        )
+
         presence_mask = (1 if left_hand is not None else 0, 1 if right_hand is not None else 0)
-        feature_vector = build_feature_vector(left_hand, right_hand)
+        feature_vector = build_feature_vector(
+            left_hand,
+            right_hand,
+            face=face_data,
+            left_face_relation=left_face_rel,
+            right_face_relation=right_face_rel,
+        )
         latency_ms = (time.perf_counter() - start_time) * 1000.0
 
         active_left = left_hand.confirmed_gesture if left_hand is not None else "none"
@@ -479,6 +595,12 @@ class SignHandTracker:
             feature_vector=feature_vector,
             active_left_gesture=active_left,
             active_right_gesture=active_right,
+            active_backend=self.active_backend_name,
+            schema_version=SCHEMA_VERSION,
+            face=face_data,
+            left_face_relation=left_face_rel,
+            right_face_relation=right_face_rel,
+            face_latency_ms=float(face_latency_ms),
         )
 
     def _run_detection(
@@ -507,13 +629,18 @@ class SignHandTracker:
                         low_confidence = True
                         break
 
+            hand_count_dropped = expected_hands > 0 and detected_hands < expected_hands
+            high_velocity_loss = high_velocity and (detected_hands == 0 or low_confidence)
+            cooldown_elapsed = (self._frame_count - self._last_image_fallback_frame) >= self.image_fallback_cooldown_frames
+
             trigger_full_frame = (
-                high_velocity
-                or (expected_hands > 0 and detected_hands < expected_hands)
-                or low_confidence
+                self.enable_image_fallback
+                and cooldown_elapsed
+                and (hand_count_dropped or high_velocity_loss)
             )
 
             if trigger_full_frame and self._tasks_landmarker_image is not None:
+                self._last_image_fallback_frame = self._frame_count
                 image_detection = self._tasks_landmarker_image.detect(mp_image)
                 if image_detection.hand_landmarks and len(image_detection.hand_landmarks) >= detected_hands:
                     detection = image_detection
@@ -887,10 +1014,64 @@ class SignHandTracker:
         draw_hud: bool = True,
         camera_fps: float = 0.0,
         draw_kinematics: bool = True,
+        show_face: bool = True,
+        show_hands: bool = True,
     ) -> np.ndarray:
-        """Renders skeletal landmarks, bounding boxes, divergence rays, and biomechanical dashboard."""
+        """Renders skeletal hand landmarks, selective 8-anchor face context, proximity tethers, and HUD."""
         annotated = frame_bgr.copy()
         h, w = annotated.shape[:2]
+
+        if show_face and result.face is not None:
+            axis_col = (145, 190, 185)
+            if result.face.has_full_mesh and result.face.mesh_pixel_landmarks is not None:
+                mpts = result.face.mesh_pixel_landmarks
+                for a_idx, b_idx in FACE_WIREFRAME_CONNECTIONS:
+                    p1 = (int(mpts[a_idx, 0]), int(mpts[a_idx, 1]))
+                    p2 = (int(mpts[b_idx, 0]), int(mpts[b_idx, 1]))
+                    cv2.line(annotated, p1, p2, axis_col, 1, cv2.LINE_AA)
+
+                for idx_m in range(len(mpts)):
+                    pt = (int(mpts[idx_m, 0]), int(mpts[idx_m, 1]))
+                    is_key = idx_m in FACE_KEY_LOCAL_INDICES
+                    r_dot = 3 if is_key else 2
+                    fill = (0, 230, 255) if idx_m == 17 else ((195, 238, 150) if is_key else (160, 215, 210))
+                    cv2.circle(annotated, pt, r_dot, fill, -1, cv2.LINE_AA)
+                    if is_key:
+                        cv2.circle(annotated, pt, r_dot + 1, (20, 25, 30), 1, cv2.LINE_AA)
+            else:
+                fpts = result.face.pixel_anchors
+                midline_pairs = ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (6, 2), (2, 7))
+                for a_idx, b_idx in midline_pairs:
+                    p1 = (int(fpts[a_idx, 0]), int(fpts[a_idx, 1]))
+                    p2 = (int(fpts[b_idx, 0]), int(fpts[b_idx, 1]))
+                    cv2.line(annotated, p1, p2, axis_col, 1, cv2.LINE_AA)
+
+                for idx_a in range(len(fpts)):
+                    pt = (int(fpts[idx_a, 0]), int(fpts[idx_a, 1]))
+                    r_dot = 4 if idx_a == 2 else 3
+                    fill = (0, 230, 255) if idx_a == 2 else (190, 235, 130)
+                    cv2.circle(annotated, pt, r_dot, fill, -1, cv2.LINE_AA)
+                    cv2.circle(annotated, pt, r_dot + 1, (20, 25, 30), 1, cv2.LINE_AA)
+
+            for rel in (result.left_face_relation, result.right_face_relation):
+                if rel is None or rel.closest_distance >= 0.85:
+                    continue
+                is_contact = rel.closest_distance < 0.30
+                tether_col = (60, 240, 120) if is_contact else (0, 210, 255)
+                thickness = 2 if is_contact else 1
+                hp = rel.closest_hand_point_px
+                fp = rel.closest_face_point_px
+                cv2.line(annotated, hp, fp, tether_col, thickness, cv2.LINE_AA)
+                cv2.circle(annotated, hp, 4, tether_col, -1, cv2.LINE_AA)
+                cv2.circle(annotated, fp, 5, (60, 245, 120), -1, cv2.LINE_AA)
+                cv2.circle(annotated, fp, 6, (20, 25, 30), 1, cv2.LINE_AA)
+
+                mx = int((hp[0] + fp[0]) * 0.5)
+                my = max(18, int((hp[1] + fp[1]) * 0.5) - 6)
+                zone_tag = rel.closest_zone.upper() if rel.closest_zone != "away" else "NEAR"
+                badge = f"{rel.handedness[0]}->{zone_tag} {rel.closest_distance:.2f}"
+                cv2.putText(annotated, badge, (mx, my), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (10, 10, 10), 3, cv2.LINE_AA)
+                cv2.putText(annotated, badge, (mx, my), cv2.FONT_HERSHEY_SIMPLEX, 0.40, tether_col, 1, cv2.LINE_AA)
 
         colors = {
             "Left": {"bone": (255, 210, 0), "joint": (255, 255, 100), "wrist": (200, 255, 0), "text": (255, 220, 50)},
@@ -898,7 +1079,7 @@ class SignHandTracker:
             "Coasting": {"bone": (0, 220, 255), "joint": (100, 240, 255), "wrist": (0, 200, 255), "text": (0, 230, 255)},
         }
 
-        for hand_data in (result.left_hand, result.right_hand):
+        for hand_data in ((result.left_hand, result.right_hand) if show_hands else ()):
             if hand_data is None:
                 continue
 
@@ -967,8 +1148,23 @@ class SignHandTracker:
 
             filter_name = self.stabilizer.mode.upper() if self.stabilizer else "OFF"
             backend_label = "RTMPose" if self.active_backend_name == "rtmpose" else "MP-Hybrid"
-            txt_status = f"Eng:{backend_label} | Filt:{filter_name} | Trig:{self.redetect_trigger_count}"
-            cv2.putText(annotated, txt_status, (22, 82), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (180, 190, 200), 1, cv2.LINE_AA)
+            face_tag = "ON" if (self.enable_face_tracking and result.face is not None) else ("WAIT" if self.enable_face_tracking else "OFF")
+            rel_active = result.right_face_relation or result.left_face_relation
+            zone_hint = f" | Z:{rel_active.closest_zone.upper()}" if (rel_active is not None and rel_active.closest_zone != "away") else ""
+            txt_status = f"Eng:{backend_label} | Filt:{filter_name} | Face:{face_tag}{zone_hint}"
+            cv2.putText(annotated, txt_status, (22, 82), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (180, 190, 200), 1, cv2.LINE_AA)
+
+        if draw_kinematics and show_face and result.face is not None:
+            nmm = result.face.non_manual_markers
+            nmm_w, nmm_h = 320, 24
+            nx = max(12, w - nmm_w - 12)
+            ny = max(12, h - 135 - nmm_h - 18) if result.has_any_hand else max(12, h - nmm_h - 12)
+            overlay = annotated.copy()
+            cv2.rectangle(overlay, (nx, ny), (nx + nmm_w, ny + nmm_h), (12, 15, 20), -1)
+            cv2.addWeighted(overlay, 0.86, annotated, 0.14, 0, annotated)
+            cv2.rectangle(annotated, (nx, ny), (nx + nmm_w, ny + nmm_h), (120, 180, 200), 1, cv2.LINE_AA)
+            nmm_txt = f"NMM | BROW:{nmm[0]:.2f} MOUTH:{nmm[2]:.2f} YAW:{nmm[4]:+.2f} P:{nmm[5]:+.2f}"
+            cv2.putText(annotated, nmm_txt, (nx + 8, ny + 16), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (190, 235, 160), 1, cv2.LINE_AA)
 
         if draw_kinematics and result.has_any_hand:
             active_hand = result.right_hand if result.right_hand is not None else result.left_hand
@@ -1038,12 +1234,28 @@ class SignHandTracker:
                 pass
             self._solutions_hands = None
 
+        if self._face_executor is not None:
+            try:
+                self._face_executor.shutdown(wait=True, cancel_futures=True)
+            except Exception:
+                pass
+            self._face_executor = None
+
+        if self._face_tracker is not None:
+            try:
+                self._face_tracker.close()
+            except Exception:
+                pass
+            self._face_tracker = None
+        self._cached_face = None
+
         if self._rtmpose_backend is not None:
             try:
                 self._rtmpose_backend.close()
             except Exception:
                 pass
             self._rtmpose_backend = None
+        self._rtmpose_init_attempted = False
 
         if self.stabilizer is not None:
             self.stabilizer.reset()
