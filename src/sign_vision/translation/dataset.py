@@ -328,8 +328,11 @@ class SequenceDatasetStore:
         backend: str = "tasks",
         recorded_fps: float = 30.0,
         clip_id: Optional[str] = None,
+        raw_frames: Optional[np.ndarray] = None,
+        raw_timestamps_ms: Optional[np.ndarray] = None,
+        extra_metadata: Optional[Dict[str, Any]] = None,
     ) -> Path:
-        """Persists a fixed-length temporal clip `(T, F)` to `<root>/<label>/<clip_id>.npz`."""
+        """Persists a fixed-length temporal clip `(T, F)` (plus optional raw variable-length frames) to `.npz`."""
         arr = np.asarray(frames, dtype=np.float32)
         ts = np.asarray(timestamps_ms, dtype=np.float64)
 
@@ -342,15 +345,12 @@ class SequenceDatasetStore:
         if ts.ndim != 1 or ts.shape[0] != arr.shape[0]:
             raise ValueError(f"timestamps_ms length {ts.shape} must match frame count {arr.shape[0]}")
 
-        label_dir = self.root_dir / _sanitize_label_dir(label)
-        label_dir.mkdir(parents=True, exist_ok=True)
+        arrays_to_save: Dict[str, Any] = {
+            "frames": arr,
+            "timestamps_ms": ts,
+        }
 
-        if clip_id is None:
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-            clip_id = f"clip_{stamp}"
-
-        clip_path = label_dir / f"{clip_id}.npz"
-        meta = {
+        meta: Dict[str, Any] = {
             "label": str(label),
             "schema_version": self.schema_version,
             "feature_dim": self.feature_dim,
@@ -360,13 +360,50 @@ class SequenceDatasetStore:
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
 
-        np.savez_compressed(
-            clip_path,
-            frames=arr,
-            timestamps_ms=ts,
-            metadata_json=np.array(json.dumps(meta, ensure_ascii=False)),
-        )
+        if raw_frames is not None:
+            raw_arr = np.asarray(raw_frames, dtype=np.float32)
+            if raw_arr.ndim != 2 or raw_arr.shape[1] != self.feature_dim:
+                raise ValueError(f"Expected raw_frames shape (T_raw, {self.feature_dim}), got {raw_arr.shape}")
+            if raw_arr.shape[0] == 0:
+                raise ValueError("Cannot save empty raw_frames.")
+            if not np.all(np.isfinite(raw_arr)):
+                raise ValueError("raw_frames contains NaN or Inf values.")
+            arrays_to_save["raw_frames"] = raw_arr
+            meta["raw_seq_len"] = int(raw_arr.shape[0])
+            if raw_timestamps_ms is not None:
+                raw_ts = np.asarray(raw_timestamps_ms, dtype=np.float64)
+                if raw_ts.ndim != 1 or raw_ts.shape[0] != raw_arr.shape[0]:
+                    raise ValueError(
+                        f"raw_timestamps_ms length {raw_ts.shape} must match raw_frames count {raw_arr.shape[0]}"
+                    )
+                arrays_to_save["raw_timestamps_ms"] = raw_ts
+                if raw_ts.shape[0] >= 2:
+                    meta["duration_ms"] = float(max(0.0, raw_ts[-1] - raw_ts[0]))
+
+        if extra_metadata:
+            for k, v in extra_metadata.items():
+                if k not in ("label", "schema_version", "feature_dim", "seq_len"):
+                    meta[k] = v
+
+        label_dir = self.root_dir / _sanitize_label_dir(label)
+        label_dir.mkdir(parents=True, exist_ok=True)
+
+        if clip_id is None:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+            clip_id = f"clip_{stamp}"
+
+        clip_path = label_dir / f"{clip_id}.npz"
+        arrays_to_save["metadata_json"] = np.array(json.dumps(meta, ensure_ascii=False))
+
+        np.savez_compressed(clip_path, **arrays_to_save)
         return clip_path
+
+    def count_clips(self, label: str) -> int:
+        """Returns the number of saved `.npz` clips for `label` under `root_dir`."""
+        label_dir = self.root_dir / _sanitize_label_dir(label)
+        if not label_dir.exists():
+            return 0
+        return sum(1 for _ in label_dir.glob("*.npz"))
 
 
 def save_sequence_clip(
@@ -379,6 +416,9 @@ def save_sequence_clip(
     clip_id: Optional[str] = None,
     schema_version: str = SCHEMA_VERSION,
     feature_dim: int = TOTAL_FEATURE_DIM,
+    raw_frames: Optional[np.ndarray] = None,
+    raw_timestamps_ms: Optional[np.ndarray] = None,
+    extra_metadata: Optional[Dict[str, Any]] = None,
 ) -> Path:
     """Convenience function to save one dynamic sign sequence clip `.npz`."""
     store = SequenceDatasetStore(output_dir, schema_version=schema_version, feature_dim=feature_dim)
@@ -389,6 +429,9 @@ def save_sequence_clip(
         backend=backend,
         recorded_fps=recorded_fps,
         clip_id=clip_id,
+        raw_frames=raw_frames,
+        raw_timestamps_ms=raw_timestamps_ms,
+        extra_metadata=extra_metadata,
     )
 
 

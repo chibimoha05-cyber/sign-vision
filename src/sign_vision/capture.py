@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 class ThreadedCamera:
-    """Threaded camera grabber providing decoupled, zero-latency frame access."""
+    """Background-threaded camera reader returning the latest frame."""
 
     def __init__(
         self,
@@ -126,6 +126,7 @@ class ThreadedCamera:
             try:
                 cap = cv2.VideoCapture(self.device_index, b)
                 if cap.isOpened():
+                    # Strict V4L2/DirectShow order: FOURCC -> WIDTH -> HEIGHT -> FPS -> BUFFERSIZE
                     try:
                         cap.set(cv2.CAP_PROP_FOURCC, fourcc_mjpg)
                     except Exception:
@@ -134,11 +135,6 @@ class ThreadedCamera:
                     cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.requested_width)
                     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.requested_height)
                     cap.set(cv2.CAP_PROP_FPS, self.target_fps)
-
-                    try:
-                        cap.set(cv2.CAP_PROP_FOURCC, fourcc_mjpg)
-                    except Exception:
-                        pass
 
                     try:
                         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
@@ -212,7 +208,7 @@ class ThreadedCamera:
             with self._condition:
                 self._latest_frame = frame
                 self._frame_index += 1
-                self._frame_timestamp = time.time()
+                self._frame_timestamp = time.monotonic()
                 self._new_frame_event.set()
                 self._condition.notify_all()
 
@@ -278,9 +274,10 @@ class ThreadedCamera:
         return self.current_exposure_time
 
     def _apply_v4l2_exposure_settings(self) -> bool:
-        """Executes V4L2 hardware exposure controls on the Linux video device."""
-        if "linux" not in platform.system().lower():
-            return False
+        """Executes hardware exposure controls on Linux (V4L2) with OpenCV fallback on Windows/macOS."""
+        system = platform.system().lower()
+        if "linux" not in system:
+            return self._apply_opencv_exposure_settings()
 
         dev_path = f"/dev/video{self.device_index}"
         try:
@@ -309,20 +306,59 @@ class ThreadedCamera:
                 )
             else:
                 subprocess.run(["v4l2-ctl", "-d", dev_path, "-c", "auto_exposure=3"], capture_output=True, timeout=0.25)
+                dyn_fps = "0" if self.target_fps >= 25 else "1"
                 subprocess.run(
-                    ["v4l2-ctl", "-d", dev_path, "-c", "exposure_dynamic_framerate=1"],
+                    ["v4l2-ctl", "-d", dev_path, "-c", f"exposure_dynamic_framerate={dyn_fps}"],
                     capture_output=True,
                     timeout=0.25,
                 )
-                logger.info("V4L2 auto-exposure enabled on %s", dev_path)
+                logger.info("V4L2 auto-exposure enabled on %s (dynamic_framerate=%s)", dev_path, dyn_fps)
             return True
         except Exception as e:
             logger.debug("Could not configure V4L2 exposure on %s: %s", dev_path, e)
+            return self._apply_opencv_exposure_settings()
+
+    def _apply_opencv_exposure_settings(self) -> bool:
+        """Cross-platform OpenCV VideoCapture exposure fallback for Windows (DSHOW/MSMF) and macOS."""
+        if self._cap is None or not self._cap.isOpened():
+            return False
+        try:
+            if self.anti_blur_mode:
+                # Disable auto-exposure (0.25 on DirectShow / 1 on some backends)
+                self._cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)
+                # Map exposure_time [20..600] -> typical DSHOW log2 scale [-8..-2]
+                norm = float(np.clip((self.current_exposure_time - 20.0) / 580.0, 0.0, 1.0))
+                dshow_exp = -8.0 + norm * 6.0
+                self._cap.set(cv2.CAP_PROP_EXPOSURE, dshow_exp)
+                logger.info("OpenCV manual exposure applied (val=%.2f)", dshow_exp)
+            else:
+                self._cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75)
+                logger.info("OpenCV auto-exposure restored")
+            return True
+        except Exception as e:
+            logger.debug("Could not configure OpenCV exposure: %s", e)
             return False
 
+    def adjust_brightness(self, delta: float) -> Optional[float]:
+        """Adjusts camera hardware brightness via OpenCV when supported by the driver."""
+        if self._cap is None or not self._cap.isOpened():
+            return None
+        try:
+            cur = float(self._cap.get(cv2.CAP_PROP_BRIGHTNESS))
+            new_val = float(np.clip(cur + delta, -64.0, 255.0))
+            self._cap.set(cv2.CAP_PROP_BRIGHTNESS, new_val)
+            return float(self._cap.get(cv2.CAP_PROP_BRIGHTNESS))
+        except Exception:
+            return None
+
     def _restore_v4l2_auto_exposure(self) -> None:
-        """Restores hardware auto-exposure on Linux so the camera is not left dark on exit."""
+        """Restores hardware auto-exposure on exit so the camera is not left dark."""
         if "linux" not in platform.system().lower():
+            if self._cap is not None and self._cap.isOpened():
+                try:
+                    self._cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75)
+                except Exception:
+                    pass
             return
 
         dev_path = f"/dev/video{self.device_index}"

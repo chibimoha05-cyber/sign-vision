@@ -363,15 +363,15 @@ def build_feature_vector(
     """Constructs the canonical 182-float hand + face spatial feature vector (v4_182).
 
     Layout:
-        [0..153]   154 values — Symmetric v3_154 two-hand block:
-            [0..1]      2 values — Hand presence flags [has_left, has_right]
-            [2..77]    76 values — Left hand (63 coords + 5 curls + 4 splays + 4 pinches)
-            [78..153]  76 values — Right hand (identical symmetric layout)
-        [154]        1 value  — Face presence flag (has_face)
-        [155..164]  10 values — Left hand-to-face relation:
+        [0..153]   154 values - Symmetric v3_154 two-hand block:
+            [0..1]      2 values - Hand presence flags [has_left, has_right]
+            [2..77]    76 values - Left hand (63 coords + 5 curls + 4 splays + 4 pinches)
+            [78..153]  76 values - Right hand (identical symmetric layout)
+        [154]        1 value  - Face presence flag (has_face)
+        [155..164]  10 values - Left hand-to-face relation:
             [palm_dx, palm_dy, index_dx, index_dy, d_forehead, d_eyes, d_nose, d_mouth, d_chin, d_ear]
-        [165..174]  10 values — Right hand-to-face relation (identical symmetric layout)
-        [175..181]   7 values — Non-manual markers:
+        [165..174]  10 values - Right hand-to-face relation (identical symmetric layout)
+        [175..181]   7 values - Non-manual markers:
             [brow_raise, brow_furrow, mouth_open, mouth_pucker, head_yaw, head_pitch, head_roll]
 
     Total length: 182 float32 values. Missing hands or face slices are deterministically zero-padded.

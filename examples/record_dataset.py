@@ -146,7 +146,7 @@ def _draw_rec_banner(
     cv2.rectangle(annotated, (rx + 20, ry + 52), (rx + 20 + bar_filled, ry + 66), (0, 220, 120), -1)
 
     if paused:
-        status_txt, status_col = "PAUSED — Press SPACE to resume", (0, 220, 255)
+        status_txt, status_col = "PAUSED - Press SPACE to resume", (0, 220, 255)
     elif has_hand:
         status_txt, status_col = "Capturing hand pose... [SPACE=Pause, Q=Quit]", (0, 255, 150)
     else:

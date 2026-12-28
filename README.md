@@ -1,7 +1,7 @@
 # SignVision: Real-Time Biomechanical Hand & Face Sign Translation Engine
 
 <p align="center">
-  <b>Production-Grade Perception, Symmetric 182-D Hand + Face Spatial Features (<code>v4_182</code>), Non-Manual Grammatical Markers, and Hybrid Real-Time Sign Language Translation</b>
+  <b>Hand and Face Spatial Tracking (<code>v4_182</code>), Non-Manual Markers, and Sign Language Translation</b>
 </p>
 
 <p align="center">
@@ -16,15 +16,15 @@
 
 ## Overview
 
-**SignVision** is a low-latency computer vision, biomechanical kinematics, selective facial spatial context, and hybrid sign language translation framework built in pure Python for both desktop preview and embedded robot deployment (`src/sign_vision/` is strictly UI-agnostic).
+**SignVision** is a Python computer vision and sign language tracking package with hand kinematics, facial spatial anchors, and translation utilities (`src/sign_vision/` has no GUI dependency).
 
 Key capabilities:
-- **Zero-Lag Threaded Camera Acquisition** (`ThreadedCamera`): V4L2 MJPG on Linux (bright auto-exposure by default, opt-in `--anti-blur`, clean auto-exposure restore on exit) and DirectShow/MSMF on Windows.
-- **Dual-Mode Hand Tracking & Spatial Disambiguation** (`SignHandTracker`): MediaPipe Tasks (`RunningMode.VIDEO` + cooldown-gated `RunningMode.IMAGE` recovery), inter-hand OKS/IoU NMS, bipartite Left/Right identity locking, and lazy-loaded optional RTMPose SimCC fallback.
-- **Selective 33-Point Anatomical Face Mesh & Non-Manual Grammatical Markers** (`FaceContextTracker`): Extracts 33 verified anatomical face landmarks (grouped across 6 zones: forehead/temples, eyebrows/eyes, nose, mouth contour, chin/jawline, ears/cheeks) and 7 compact grammatical markers in a concurrent GIL-released worker thread on downscaled `320px` RGB frames — high-precision multi-point proximity without raw 478-point identity overfitting.
-- **Scale- & Position-Invariant Hand-to-Face Place of Articulation**: Anchors hand vectors at the nose tip and normalizes by forehead-to-chin scale across 6 canonical facial zones (`forehead`, `eyes`, `nose`, `mouth`, `chin`, `ear`).
-- **Frozen Canonical Feature Contract (`v4_182`)**: Deterministic `182`-float (`float32`) vector (`Hands 154 + Face/Spatial/NMM 28 = 182`).
-- **Hybrid Translation Layer (`sign_vision.translation`)**: Unified static CSV + dynamic sequence `.npz` dataset I/O, pluggable scikit-learn static classifier + ONNX sequence adapter, anti-flicker temporal hold decoder, UTF-8 / Arabic sentence builder, and non-blocking TTS hook.
+- **Threaded Camera Capture** (`ThreadedCamera`): V4L2 MJPG on Linux (auto-exposure by default, optional `--anti-blur`, restores auto-exposure on exit) and DirectShow/MSMF on Windows.
+- **Dual-Mode Hand Tracking** (`SignHandTracker`): MediaPipe Tasks (`RunningMode.VIDEO` + cooldown-gated `RunningMode.IMAGE` recovery), inter-hand NMS, left/right identity tracking, and optional RTMPose fallback.
+- **33-Point Face Mesh & Non-Manual Markers** (`FaceContextTracker`): Extracts 33 facial landmarks across 6 zones (forehead/temples, eyebrows/eyes, nose, mouth, chin/jawline, ears/cheeks) and 7 markers in a background worker thread.
+- **Hand-to-Face Spatial Features**: Anchors hand vectors at the nose tip and normalizes by forehead-to-chin scale across 6 facial zones (`forehead`, `eyes`, `nose`, `mouth`, `chin`, `ear`).
+- **182-D Feature Vector (`v4_182`)**: `float32` vector combining two hands (154) and face/spatial/NMM features (28).
+- **Translation & Live Recognition (`sign_vision.translation`)**: Static CSV and dynamic `.npz` dataset I/O, scikit-learn and ONNX classifiers, temporal hold decoder, Iraqi Sign Language live recognizer (`examples/live_signs.py`), and TTS hook.
 
 ---
 
@@ -135,7 +135,7 @@ sign-vision/
 ├── src/sign_vision/
 │   ├── __init__.py                       # Public API exports (v0.4.0)
 │   ├── backends.py                       # Optional lazy-loaded RTMPose SimCC backend
-│   ├── capture.py                        # Zero-lag multi-threaded camera acquisition
+│   ├── capture.py                        # Multi-threaded camera capture
 │   ├── engine.py                         # Core hand + parallel face tracker & overlays
 │   ├── face.py                           # Selective 8-anchor face tracker & spatial relations
 │   ├── gestures.py                       # Rule-based gesture recognizers & state machine
@@ -158,4 +158,4 @@ sign-vision/
 
 ## License
 
-This project is licensed under the **MIT License** — see [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.

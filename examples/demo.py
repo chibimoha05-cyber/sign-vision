@@ -1,10 +1,5 @@
-#!/usr/bin/env python3
-"""Live Inspector and Real-Time HUD Diagnostic Viewer for hand tracking.
-
-Captures hardware camera input or runs a synthetic benchmark, processes frames
-through the SignHandTracker pipeline, and renders a Cyber HUD overlay with
-feature vector telemetry, kinematics, and backend/exposure controls.
-"""
+ق#!/usr/bin/env python3
+"""Live inspector and HUD viewer for hand and face tracking."""
 
 from __future__ import annotations
 
@@ -177,7 +172,7 @@ def run_inspector(
                 anti_blur_mode=anti_blur_mode,
             )
             cam.start()
-            print("Zero-lag camera capture thread successfully spawned with Unique Frame Lock.")
+            print("Camera capture thread started.")
         except Exception as e:
             print(f"Could not open hardware camera {camera_id} ({e}).")
             print("Falling back to synthetic benchmark mode automatically.")

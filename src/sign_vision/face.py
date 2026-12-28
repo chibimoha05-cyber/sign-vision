@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 from pathlib import Path
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Literal, Optional, Tuple
 import urllib.request
 import cv2
 import numpy as np
@@ -291,11 +292,13 @@ class FaceContextTracker:
     def __init__(
         self,
         model_path: Optional[str] = "models/face_landmarker.task",
-        face_inference_width: int = 320,
+        face_inference_width: int = 256,
         min_detection_confidence: float = 0.45,
         min_presence_confidence: float = 0.45,
         min_tracking_confidence: float = 0.45,
         enable_smoothing: bool = True,
+        delegate: Literal["auto", "gpu", "cpu"] = "auto",
+        cpu_num_threads: Optional[int] = None,
     ) -> None:
         self.model_path = model_path
         self.face_inference_width = int(face_inference_width)
@@ -303,6 +306,13 @@ class FaceContextTracker:
         self.min_presence_confidence = float(min_presence_confidence)
         self.min_tracking_confidence = float(min_tracking_confidence)
         self.enable_smoothing = bool(enable_smoothing)
+        self.delegate: Literal["auto", "gpu", "cpu"] = delegate
+        self.cpu_num_threads: int = (
+            int(cpu_num_threads)
+            if cpu_num_threads is not None
+            else max(2, min(4, (os.cpu_count() or 4) // 4))
+        )
+        self.active_delegate: str = "none"
 
         self._mesh_filter = OneEuroFilter(min_cutoff=1.5, beta=0.05, d_cutoff=1.0)
         self._landmarker: Any = None
@@ -312,37 +322,73 @@ class FaceContextTracker:
 
         self._init_landmarker()
 
+    def _create_face_landmarker(self, resolved: str, use_gpu: bool) -> Any:
+        from mediapipe.tasks import python
+        from mediapipe.tasks.python import vision
+
+        if use_gpu:
+            base_options = python.BaseOptions(
+                model_asset_path=resolved,
+                delegate=python.BaseOptions.Delegate.GPU,
+            )
+        else:
+            kwargs: Dict[str, Any] = {
+                "model_asset_path": resolved,
+                "delegate": python.BaseOptions.Delegate.CPU,
+            }
+            try:
+                base_options = python.BaseOptions(**kwargs, cpu_num_threads=self.cpu_num_threads)
+            except TypeError:
+                base_options = python.BaseOptions(**kwargs)
+
+        options = vision.FaceLandmarkerOptions(
+            base_options=base_options,
+            running_mode=vision.RunningMode.VIDEO,
+            num_faces=1,
+            min_face_detection_confidence=self.min_detection_confidence,
+            min_face_presence_confidence=self.min_presence_confidence,
+            min_tracking_confidence=self.min_tracking_confidence,
+            output_face_blendshapes=True,
+            output_facial_transformation_matrixes=True,
+        )
+        return vision.FaceLandmarker.create_from_options(options)
+
     def _init_landmarker(self) -> None:
         resolved = ensure_face_model_asset(self.model_path or "models/face_landmarker.task")
         if resolved is None:
             logger.warning("FaceLandmarker model unavailable; face context tracking disabled.")
             return
 
-        try:
-            from mediapipe.tasks import python
-            from mediapipe.tasks.python import vision
+        force_cpu = os.environ.get("SIGN_VISION_CPU_ONLY") == "1"
+        try_gpu = (self.delegate == "gpu") or (self.delegate == "auto" and not force_cpu)
 
-            base_options = python.BaseOptions(model_asset_path=resolved)
-            options = vision.FaceLandmarkerOptions(
-                base_options=base_options,
-                running_mode=vision.RunningMode.VIDEO,
-                num_faces=1,
-                min_face_detection_confidence=self.min_detection_confidence,
-                min_face_presence_confidence=self.min_presence_confidence,
-                min_tracking_confidence=self.min_tracking_confidence,
-                output_face_blendshapes=True,
-                output_facial_transformation_matrixes=True,
-            )
-            self._landmarker = vision.FaceLandmarker.create_from_options(options)
+        if try_gpu:
+            try:
+                self._landmarker = self._create_face_landmarker(resolved, use_gpu=True)
+                self._is_initialized = True
+                self.active_delegate = "gpu"
+                logger.info(
+                    "Initialized MediaPipe FaceLandmarker (GPU, 33-point selective mesh, width=%dpx).",
+                    self.face_inference_width,
+                )
+                return
+            except Exception as exc:
+                logger.info("FaceLandmarker GPU delegate unavailable (%s); falling back to CPU XNNPACK.", exc)
+
+        try:
+            self._landmarker = self._create_face_landmarker(resolved, use_gpu=False)
             self._is_initialized = True
+            self.active_delegate = f"cpu-{self.cpu_num_threads}t"
             logger.info(
-                "Initialized MediaPipe FaceLandmarker (VIDEO mode, 33-point selective mesh, width=%dpx).",
+                "Initialized MediaPipe FaceLandmarker (CPU %d threads, 33-point selective mesh, width=%dpx).",
+                self.cpu_num_threads,
                 self.face_inference_width,
             )
         except Exception as exc:
             logger.warning("Failed to initialize MediaPipe FaceLandmarker: %s", exc)
             self._landmarker = None
             self._is_initialized = False
+            self.active_delegate = "none"
 
     @property
     def is_available(self) -> bool:

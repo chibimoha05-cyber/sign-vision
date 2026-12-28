@@ -1,5 +1,13 @@
-"""Hybrid sign language translation layer (dataset I/O, classifiers, temporal decoder)."""
+"""Hybrid sign language translation layer (dataset I/O, classifiers, spotting, temporal decoder)."""
 
+from sign_vision.translation.catalog import (
+    IDLE_LABEL,
+    IRAQI_SIGN_CATALOG,
+    SignKind,
+    SignSpec,
+    get_sign_spec,
+    list_sign_labels,
+)
 from sign_vision.translation.classifier import (
     BaseSignClassifier,
     SequenceBuffer,
@@ -22,8 +30,30 @@ from sign_vision.translation.decoder import (
     SpeechHook,
     TemporalSignDecoder,
 )
+from sign_vision.translation.iraqi_live import (
+    IraqiSignRecognizer,
+    LiveSignState,
+)
+from sign_vision.translation.spotter import (
+    CaptureMode,
+    ClipQualityReport,
+    HybridSignSpotter,
+    SpottedClip,
+    SpotterEvent,
+    SpotterState,
+    evaluate_clip_quality,
+    interpolate_short_gaps,
+    is_in_signing_zone,
+    resample_sequence,
+)
 
 __all__ = [
+    "IDLE_LABEL",
+    "IRAQI_SIGN_CATALOG",
+    "SignKind",
+    "SignSpec",
+    "get_sign_spec",
+    "list_sign_labels",
     "REST_LABEL",
     "StaticDatasetStore",
     "SequenceDatasetStore",
@@ -40,4 +70,16 @@ __all__ = [
     "TemporalSignDecoder",
     "SentenceBuilder",
     "SpeechHook",
+    "IraqiSignRecognizer",
+    "LiveSignState",
+    "CaptureMode",
+    "SpotterState",
+    "ClipQualityReport",
+    "SpottedClip",
+    "SpotterEvent",
+    "HybridSignSpotter",
+    "interpolate_short_gaps",
+    "resample_sequence",
+    "evaluate_clip_quality",
+    "is_in_signing_zone",
 ]

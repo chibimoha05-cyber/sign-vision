@@ -203,7 +203,7 @@ def test_fast_motion_no_frozen_coasting() -> None:
         assert track.wrist_velocity > 0.80
 
         h3 = tracker._build_hand_data(None, "Right", (480, 640), timestamp_sec=0.099)
-        assert h3 is None, "Tracker hallucinated a frozen/coasted skeleton during fast motion!"
+        assert h3 is None, "Tracker should not coast a stale skeleton during fast motion"
         assert track.is_locked is False
 
     finally:
