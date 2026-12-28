@@ -120,17 +120,20 @@ class ThreadedCamera:
         """Iterates through preferred backends to initialize the video device."""
         backends = self._select_optimal_backend(self.backend)
         last_error = None
+        system = platform.system().lower()
+        is_mac = "darwin" in system
         fourcc_mjpg = cv2.VideoWriter_fourcc(*"MJPG")
 
         for b in backends:
             try:
                 cap = cv2.VideoCapture(self.device_index, b)
                 if cap.isOpened():
-                    # Strict V4L2/DirectShow order: FOURCC -> WIDTH -> HEIGHT -> FPS -> BUFFERSIZE
-                    try:
-                        cap.set(cv2.CAP_PROP_FOURCC, fourcc_mjpg)
-                    except Exception:
-                        pass
+                    # Strict V4L2/DirectShow order; AVFoundation manages its own native pixel format (NV12/BGRA)
+                    if not is_mac:
+                        try:
+                            cap.set(cv2.CAP_PROP_FOURCC, fourcc_mjpg)
+                        except Exception:
+                            pass
 
                     cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.requested_width)
                     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.requested_height)
@@ -141,10 +144,11 @@ class ThreadedCamera:
                     except Exception:
                         pass
 
-                    try:
-                        cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3)
-                    except Exception:
-                        pass
+                    if "linux" in system:
+                        try:
+                            cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3)
+                        except Exception:
+                            pass
 
                     self._actual_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or self.requested_width)
                     self._actual_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or self.requested_height)
@@ -158,14 +162,22 @@ class ThreadedCamera:
                         self._actual_height,
                         self._actual_fps,
                     )
-                    self._apply_v4l2_exposure_settings()
+                    if not is_mac or self.anti_blur_mode:
+                        self._apply_v4l2_exposure_settings()
                     return cap
                 cap.release()
             except Exception as e:
                 last_error = e
 
+        mac_hint = (
+            " On macOS, ensure Camera permission is granted in "
+            "System Settings -> Privacy & Security -> Camera for your terminal/IDE."
+            if is_mac
+            else ""
+        )
         raise RuntimeError(
-            f"Failed to open camera device {self.device_index} across backends {backends}. Last error: {last_error}"
+            f"Failed to open camera device {self.device_index} across backends {backends}. "
+            f"Last error: {last_error}.{mac_hint}"
         )
 
     def start(self) -> ThreadedCamera:
@@ -202,15 +214,21 @@ class ThreadedCamera:
                 if duration > 0:
                     self._hardware_fps = (len(self._capture_times) - 1) / duration
 
-            if self.mirror:
-                frame = cv2.flip(frame, 1)
-
             with self._condition:
                 self._latest_frame = frame
                 self._frame_index += 1
                 self._frame_timestamp = time.monotonic()
                 self._new_frame_event.set()
                 self._condition.notify_all()
+
+    def _checkout_latest_locked(self) -> Tuple[np.ndarray, int, float]:
+        """Returns an owned frame (flipped lazily on demand) while holding `_lock`."""
+        assert self._latest_frame is not None
+        raw = self._latest_frame
+        idx = self._frame_index
+        ts = self._frame_timestamp
+        frame = cv2.flip(raw, 1) if self.mirror else raw.copy()
+        return frame, idx, ts
 
     def read_new_frame(
         self, last_consumed_index: int = -1, timeout: float = 0.1
@@ -243,9 +261,7 @@ class ThreadedCamera:
             if self._latest_frame is None:
                 return False, None, last_consumed_index, 0.0
 
-            frame = self._latest_frame.copy()
-            idx = self._frame_index
-            ts = self._frame_timestamp
+            frame, idx, ts = self._checkout_latest_locked()
 
         if self.anti_blur_mode and self._gamma_lut is not None:
             if idx % 15 == 0:
@@ -319,7 +335,14 @@ class ThreadedCamera:
             return self._apply_opencv_exposure_settings()
 
     def _apply_opencv_exposure_settings(self) -> bool:
-        """Cross-platform OpenCV VideoCapture exposure fallback for Windows (DSHOW/MSMF) and macOS."""
+        """Cross-platform OpenCV VideoCapture exposure fallback for Windows (DSHOW/MSMF).
+
+        macOS AVFoundation manages auto-exposure at the OS driver level and rejects
+        DirectShow/V4L2 exposure constants, so manual shutter writes are skipped there.
+        """
+        if "darwin" in platform.system().lower():
+            logger.debug("Skipping manual OpenCV exposure write on macOS AVFoundation.")
+            return False
         if self._cap is None or not self._cap.isOpened():
             return False
         try:
@@ -353,7 +376,10 @@ class ThreadedCamera:
 
     def _restore_v4l2_auto_exposure(self) -> None:
         """Restores hardware auto-exposure on exit so the camera is not left dark."""
-        if "linux" not in platform.system().lower():
+        system = platform.system().lower()
+        if "darwin" in system:
+            return
+        if "linux" not in system:
             if self._cap is not None and self._cap.isOpened():
                 try:
                     self._cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75)
@@ -404,9 +430,7 @@ class ThreadedCamera:
         with self._lock:
             if self._latest_frame is None:
                 return False, None, 0, 0.0
-            frame = self._latest_frame.copy()
-            idx = self._frame_index
-            ts = self._frame_timestamp
+            frame, idx, ts = self._checkout_latest_locked()
 
         return True, frame, idx, ts
 

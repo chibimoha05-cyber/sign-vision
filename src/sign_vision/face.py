@@ -12,6 +12,7 @@ import logging
 import math
 import os
 from pathlib import Path
+import sys
 import time
 from typing import Any, Dict, Literal, Optional, Tuple
 import urllib.request
@@ -359,7 +360,7 @@ class FaceContextTracker:
             logger.warning("FaceLandmarker model unavailable; face context tracking disabled.")
             return
 
-        force_cpu = os.environ.get("SIGN_VISION_CPU_ONLY") == "1"
+        force_cpu = os.environ.get("SIGN_VISION_CPU_ONLY") == "1" or sys.platform == "darwin"
         try_gpu = (self.delegate == "gpu") or (self.delegate == "auto" and not force_cpu)
 
         if try_gpu:
@@ -433,12 +434,10 @@ class FaceContextTracker:
             return None, (time.perf_counter() - t0) * 1000.0
 
         lm_list = result.face_landmarks[0]
-        raw_mesh = np.empty((FACE_MESH_LANDMARK_COUNT, 3), dtype=np.float32)
-        for out_i, lm_idx in enumerate(FACE_MESH_INDICES):
-            lm = lm_list[lm_idx]
-            raw_mesh[out_i, 0] = lm.x
-            raw_mesh[out_i, 1] = lm.y
-            raw_mesh[out_i, 2] = lm.z
+        raw_mesh = np.array(
+            [[lm_list[i].x, lm_list[i].y, lm_list[i].z] for i in FACE_MESH_INDICES],
+            dtype=np.float32,
+        )
 
         if self.enable_smoothing:
             mesh_landmarks = self._mesh_filter.filter(raw_mesh, cur_ts / 1000.0)

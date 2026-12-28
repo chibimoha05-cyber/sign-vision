@@ -33,6 +33,8 @@ sys.path.insert(0, os.path.join(_project_root, "src"))
 from sign_vision import __version__
 from sign_vision.capture import ThreadedCamera
 from sign_vision.engine import SignHandTracker, _fill_translucent_rect
+from sign_vision.platform_utils import can_open_gui
+from sign_vision.runtime import AsyncTrackerWorker
 from sign_vision.schema import SCHEMA_VERSION, TOTAL_FEATURE_DIM, FrameTrackingResult, SingleHandData
 from sign_vision.translation.catalog import IDLE_LABEL, IRAQI_SIGN_CATALOG, SignSpec, get_sign_spec
 from sign_vision.translation.dataset import SequenceDatasetStore
@@ -412,84 +414,7 @@ def _attach_reference_sidebar(
     return np.hstack([cam_canvas, panel])
 
 
-class _AsyncTrackerWorker:
-    """Decouples background MediaPipe inference from the 60 FPS display loop.
-
-    Uses a 1-slot latest-frame mailbox so intermediate frames are dropped cleanly
-    without queueing lag, and emits a monotonically increasing `result_seq` so
-    `HybridSignSpotter` consumes every unique tracked result exactly once.
-    """
-
-    def __init__(self, tracker: SignHandTracker) -> None:
-        self._tracker = tracker
-        self._lock = threading.Lock()
-        self._cond = threading.Condition(self._lock)
-        self._running = False
-        self._thread: Optional[threading.Thread] = None
-
-        self._pending_frame: Optional[np.ndarray] = None
-        self._pending_ts_ms: float = 0.0
-        self._pending_seq: int = 0
-
-        self._latest_result: Optional[FrameTrackingResult] = None
-        self._latest_result_seq: int = 0
-        self._infer_fps: float = 0.0
-
-    def start(self) -> None:
-        if self._running:
-            return
-        self._running = True
-        self._thread = threading.Thread(target=self._loop, name="SignVisionAsyncTracker", daemon=True)
-        self._thread.start()
-
-    def submit(self, frame_bgr: np.ndarray, timestamp_ms: float) -> None:
-        with self._cond:
-            self._pending_frame = frame_bgr.copy()
-            self._pending_ts_ms = float(timestamp_ms)
-            self._pending_seq += 1
-            self._cond.notify()
-
-    def get_latest(self) -> Tuple[Optional[FrameTrackingResult], int, float]:
-        with self._lock:
-            return self._latest_result, self._latest_result_seq, self._infer_fps
-
-    def _loop(self) -> None:
-        last_processed_seq = 0
-        last_t = time.perf_counter()
-        fps_ema = 0.0
-        while self._running:
-            with self._cond:
-                while self._running and self._pending_seq == last_processed_seq:
-                    self._cond.wait(timeout=0.05)
-                if not self._running:
-                    break
-                frame = self._pending_frame
-                ts_ms = self._pending_ts_ms
-                seq = self._pending_seq
-
-            if frame is None:
-                continue
-
-            res = self._tracker.process_frame(frame, timestamp_ms=ts_ms)
-            now = time.perf_counter()
-            dt = now - last_t
-            last_t = now
-            inst_fps = 1.0 / dt if dt > 0 else 0.0
-            fps_ema = inst_fps if fps_ema == 0.0 else (0.85 * fps_ema + 0.15 * inst_fps)
-
-            with self._lock:
-                self._latest_result = res
-                self._latest_result_seq = seq
-                self._infer_fps = fps_ema
-            last_processed_seq = seq
-
-    def stop(self) -> None:
-        with self._cond:
-            self._running = False
-            self._cond.notify_all()
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=1.5)
-        self._thread = None
+_AsyncTrackerWorker = AsyncTrackerWorker
 
 
 def run_capture_studio(
@@ -554,6 +479,7 @@ def run_capture_studio(
         face_cadence=max(1, int(face_cadence)),
         parallel_face_inference=True,
         non_blocking_face=True,
+        enable_gestures=False,
     )
 
     cam: Optional[ThreadedCamera] = None
@@ -595,7 +521,7 @@ def run_capture_studio(
     print(f"Backend: {tracker.active_backend_name}/{tracker.active_delegate} | width={inference_width}px | face_cadence=1/{face_cadence}")
     print(f"Classes: {len(selected_specs)} -> {[s.label for s in selected_specs]}")
 
-    can_display = not headless and (os.environ.get("DISPLAY") is not None or sys.platform == "win32")
+    can_display = can_open_gui(headless=headless)
     window_name = f"SignVision v{__version__} - Iraqi Sign Capture Studio"
     if can_display:
         cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)

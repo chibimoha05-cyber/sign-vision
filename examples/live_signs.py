@@ -33,6 +33,8 @@ sys.path.insert(0, os.path.join(_project_root, "src"))
 from sign_vision import __version__
 from sign_vision.capture import ThreadedCamera
 from sign_vision.engine import SignHandTracker, _fill_translucent_rect
+from sign_vision.platform_utils import can_open_gui
+from sign_vision.runtime import AsyncTrackerWorker
 from sign_vision.schema import SCHEMA_VERSION, FrameTrackingResult
 from sign_vision.translation.catalog import IRAQI_SIGN_CATALOG, SignSpec
 from sign_vision.translation.iraqi_live import IraqiSignRecognizer, LiveSignState
@@ -81,79 +83,7 @@ def _load_card_assets(
     return large_cards, thumb_cards
 
 
-class _AsyncLiveTracker:
-    """Decoupled background tracker worker keeping UI/camera locked at full speed."""
-
-    def __init__(self, tracker: SignHandTracker) -> None:
-        self._tracker = tracker
-        self._lock = threading.Lock()
-        self._cond = threading.Condition(self._lock)
-        self._running = False
-        self._thread: Optional[threading.Thread] = None
-
-        self._pending_frame: Optional[np.ndarray] = None
-        self._pending_ts_ms: float = 0.0
-        self._pending_seq: int = 0
-
-        self._latest_result: Optional[FrameTrackingResult] = None
-        self._latest_seq: int = 0
-        self._infer_fps: float = 0.0
-
-    def start(self) -> None:
-        if self._running:
-            return
-        self._running = True
-        self._thread = threading.Thread(target=self._loop, name="SignVisionLiveTracker", daemon=True)
-        self._thread.start()
-
-    def submit(self, frame_bgr: np.ndarray, timestamp_ms: float) -> None:
-        with self._cond:
-            self._pending_frame = frame_bgr.copy()
-            self._pending_ts_ms = float(timestamp_ms)
-            self._pending_seq += 1
-            self._cond.notify()
-
-    def get_latest(self) -> Tuple[Optional[FrameTrackingResult], int, float]:
-        with self._lock:
-            return self._latest_result, self._latest_seq, self._infer_fps
-
-    def _loop(self) -> None:
-        last_seq = 0
-        last_t = time.perf_counter()
-        fps_ema = 0.0
-        while self._running:
-            with self._cond:
-                while self._running and self._pending_seq == last_seq:
-                    self._cond.wait(timeout=0.05)
-                if not self._running:
-                    break
-                frame = self._pending_frame
-                ts_ms = self._pending_ts_ms
-                seq = self._pending_seq
-
-            if frame is None:
-                continue
-
-            res = self._tracker.process_frame(frame, timestamp_ms=ts_ms)
-            now = time.perf_counter()
-            dt = now - last_t
-            last_t = now
-            inst = 1.0 / dt if dt > 0 else 0.0
-            fps_ema = inst if fps_ema == 0.0 else (0.85 * fps_ema + 0.15 * inst)
-
-            with self._lock:
-                self._latest_result = res
-                self._latest_seq = seq
-                self._infer_fps = fps_ema
-            last_seq = seq
-
-    def stop(self) -> None:
-        with self._cond:
-            self._running = False
-            self._cond.notify_all()
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=1.5)
-        self._thread = None
+_AsyncLiveTracker = AsyncTrackerWorker
 
 
 def _compute_sidebar_grid_boxes(
@@ -401,6 +331,7 @@ def run_live_signs(
         face_cadence=max(1, int(face_cadence)),
         parallel_face_inference=True,
         non_blocking_face=True,
+        enable_gestures=False,
     )
     recognizer = IraqiSignRecognizer(
         confirm_frames=confirm_frames,
@@ -427,7 +358,7 @@ def run_live_signs(
     print(f"Backend: {tracker.active_backend_name}/{tracker.active_delegate} | width={inference_width}px | face_cadence=1/{face_cadence}")
     print(f"Camera: #{camera_id} ({cam.actual_size[0]}x{cam.actual_size[1]} @ {cam.actual_fps:.0f} FPS) | cards={len(large_cards)}/12")
 
-    can_display = not headless and (os.environ.get("DISPLAY") is not None or sys.platform == "win32")
+    can_display = can_open_gui(headless=headless)
     window_name = f"SignVision v{__version__} - Live Iraqi Signs"
 
     preview_label: Optional[str] = None

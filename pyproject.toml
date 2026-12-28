@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sign_vision"
-version = "0.4.0"
-description = "Real-time biomechanical hand & face spatial tracking, non-manual marker extraction, and hybrid sign language translation engine"
+version = "0.5.0"
+description = "Real-time biomechanical hand & face spatial tracking, non-manual marker extraction, ONNX sequence translation, and robotics web telemetry engine"
 readme = "README.md"
 authors = [{ name = "Sign Language Translation Team" }]
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.14"
 dependencies = [
     "mediapipe>=0.10.0",
     "opencv-python>=4.8.0",
@@ -16,11 +16,26 @@ dependencies = [
     "scikit-learn>=1.3.0",
     "joblib>=1.3.0",
     "pillow>=10.0.0",
+    "onnxruntime>=1.16.0",
+    "arabic-reshaper>=3.0.0",
+    "python-bidi>=0.4.2",
 ]
 
+[project.scripts]
+sign-vision = "sign_vision.cli:main"
+
 [project.optional-dependencies]
+web = [
+    "fastapi>=0.110.0",
+    "uvicorn[standard]>=0.27.0",
+]
+train = [
+    "torch>=2.2.0",
+    "onnx>=1.15.0",
+]
 dev = [
     "pytest>=7.0.0",
+    "httpx>=0.27.0",
 ]
 rtmpose = [
     "rtmlib>=0.0.13",
@@ -29,3 +44,6 @@ rtmpose = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"sign_vision.server" = ["static/*.html"]

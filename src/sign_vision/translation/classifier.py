@@ -20,13 +20,16 @@ from typing import Any, Deque, Dict, List, Literal, Optional, Sequence, Tuple, U
 import warnings
 import numpy as np
 
+from sign_vision.platform_utils import select_onnx_providers
 from sign_vision.schema import SCHEMA_VERSION, TOTAL_FEATURE_DIM
+from sign_vision.translation.catalog import IDLE_LABEL
 from sign_vision.translation.dataset import REST_LABEL
 
 logger = logging.getLogger(__name__)
 
 _3D_BACKENDS = {"tasks", "solutions", "mediapipe"}
 _2D_ZERO_Z_BACKENDS = {"rtmpose"}
+_REST_LIKE_LABELS = {REST_LABEL, IDLE_LABEL}
 
 
 @dataclass(slots=True)
@@ -183,10 +186,16 @@ class StaticSignClassifier(BaseSignClassifier):
         schema_version: str = SCHEMA_VERSION,
         test_size: float = 0.2,
         random_state: int = 42,
+        groups: Optional[Sequence[Any]] = None,
     ) -> Dict[str, Any]:
-        """Validates, selects, evaluates, and fits the static classifier pipeline."""
+        """Validates, selects, evaluates, and fits the static classifier pipeline.
+
+        When `groups` (e.g., recording session or signer IDs) has >= 2 distinct groups,
+        uses leak-free `StratifiedGroupKFold` for validation and model selection instead
+        of random frame splitting.
+        """
         from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
-        from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
+        from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold, cross_val_score, train_test_split
 
         features = np.asarray(X, dtype=np.float32)
         labels_arr = np.asarray(y, dtype=str)
@@ -213,18 +222,39 @@ class StaticSignClassifier(BaseSignClassifier):
             )
 
         n_samples = features.shape[0]
-        effective_test_count = max(n_classes, int(round(n_samples * test_size)))
-        if n_samples - effective_test_count < n_classes:
-            effective_test_count = n_classes
-        effective_test_size = effective_test_count / n_samples
+        groups_arr: Optional[np.ndarray] = None
+        use_group_split = False
+        if groups is not None:
+            groups_arr = np.asarray(groups, dtype=str)
+            if groups_arr.shape[0] != n_samples:
+                raise ValueError(f"Mismatched groups length: {groups_arr.shape[0]} vs {n_samples}")
+            if len(np.unique(groups_arr)) >= 2:
+                use_group_split = True
 
-        X_train, X_val, y_train, y_val = train_test_split(
-            features,
-            labels_arr,
-            test_size=effective_test_size,
-            stratify=labels_arr,
-            random_state=random_state,
-        )
+        evaluation_strategy = "stratified_random"
+        if use_group_split and groups_arr is not None:
+            n_unique_groups = len(np.unique(groups_arr))
+            n_split_folds = max(2, min(5, n_unique_groups, int(round(1.0 / max(test_size, 0.1)))))
+            sgkf = StratifiedGroupKFold(n_splits=n_split_folds, shuffle=True, random_state=random_state)
+            train_idx, val_idx = next(sgkf.split(features, labels_arr, groups_arr))
+            X_train, X_val = features[train_idx], features[val_idx]
+            y_train, y_val = labels_arr[train_idx], labels_arr[val_idx]
+            g_train = groups_arr[train_idx]
+            evaluation_strategy = "stratified_group"
+        else:
+            effective_test_count = max(n_classes, int(round(n_samples * test_size)))
+            if n_samples - effective_test_count < n_classes:
+                effective_test_count = n_classes
+            effective_test_size = effective_test_count / n_samples
+
+            X_train, X_val, y_train, y_val = train_test_split(
+                features,
+                labels_arr,
+                test_size=effective_test_size,
+                stratify=labels_arr,
+                random_state=random_state,
+            )
+            g_train = None
 
         train_counts = np.unique(y_train, return_counts=True)[1]
         min_train_count = int(np.min(train_counts))
@@ -233,7 +263,12 @@ class StaticSignClassifier(BaseSignClassifier):
         if model_type == "auto":
             for cand in ("mlp", "rf"):
                 pipe = _build_sklearn_pipeline(cand, len(y_train), n_classes, random_state=random_state)
-                if min_train_count >= 3:
+                if g_train is not None and len(np.unique(g_train)) >= 3:
+                    n_splits = min(5, len(np.unique(g_train)))
+                    cv = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
+                    scores = cross_val_score(pipe, X_train, y_train, groups=g_train, cv=cv, scoring="f1_macro")
+                    candidate_scores[cand] = float(np.mean(scores))
+                elif min_train_count >= 3:
                     n_splits = min(5, min_train_count)
                     cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
                     scores = cross_val_score(pipe, X_train, y_train, cv=cv, scoring="f1_macro")
@@ -266,6 +301,7 @@ class StaticSignClassifier(BaseSignClassifier):
         self._metadata = {
             "model_type": selected_type,
             "requested_model_type": model_type,
+            "evaluation_strategy": evaluation_strategy,
             "schema_version": schema_version,
             "feature_dim": TOTAL_FEATURE_DIM,
             "trained_backend": trained_backend,
@@ -280,6 +316,7 @@ class StaticSignClassifier(BaseSignClassifier):
 
         return {
             "selected_model_type": selected_type,
+            "evaluation_strategy": evaluation_strategy,
             "val_accuracy": val_accuracy,
             "val_macro_f1": val_macro_f1,
             "candidate_cv_macro_f1": candidate_scores,
@@ -290,7 +327,7 @@ class StaticSignClassifier(BaseSignClassifier):
         }
 
     def predict_frame(self, feature_vector: np.ndarray, top_k: Optional[int] = None) -> SignPrediction:
-        """Predicts a sign from a 154-D feature vector with a zero-hand fast-path."""
+        """Predicts a sign from a 182-D feature vector with a zero-hand fast-path."""
         if self._pipeline is None:
             raise RuntimeError("StaticSignClassifier is not fitted. Call fit() or load() first.")
 
@@ -323,7 +360,7 @@ class StaticSignClassifier(BaseSignClassifier):
             label=best_label,
             confidence=best_conf,
             top_k=top_entries,
-            is_rest=(best_label == REST_LABEL),
+            is_rest=(best_label in _REST_LIKE_LABELS),
             inference_latency_ms=float(latency_ms),
         )
 
@@ -440,6 +477,29 @@ class SequenceSignClassifier(BaseSignClassifier):
         """Clears the internal sequence window."""
         self.buffer.clear()
 
+    @property
+    def active_providers(self) -> List[str]:
+        if self._session is None:
+            return []
+        try:
+            return list(self._session.get_providers())
+        except Exception:
+            return []
+
+    def predict_clip(
+        self,
+        raw_frames: np.ndarray,
+        raw_timestamps_ms: Optional[np.ndarray] = None,
+        *,
+        max_gap_repair: int = 3,
+    ) -> SignPrediction:
+        """Repairs short dropouts, resamples a variable-length clip to `seq_len`, and predicts."""
+        from sign_vision.translation.spotter import interpolate_short_gaps, resample_sequence
+
+        repaired, _ = interpolate_short_gaps(raw_frames, max_gap=max_gap_repair)
+        resampled, _ = resample_sequence(repaired, target_len=self.seq_len, timestamps_ms=raw_timestamps_ms)
+        return self.predict_sequence(resampled)
+
     def predict_sequence(self, sequence: np.ndarray) -> SignPrediction:
         """Runs inference over a `(T, F)` temporal sequence tensor."""
         seq = np.asarray(sequence, dtype=np.float32)
@@ -457,8 +517,14 @@ class SequenceSignClassifier(BaseSignClassifier):
         latency_ms = (time.perf_counter() - t0) * 1000.0
 
         logits = np.asarray(raw_out, dtype=np.float64)
-        shifted = logits - np.max(logits)
-        probs = np.exp(shifted) / np.sum(np.exp(shifted))
+        if self._metadata.get("output_type") == "probabilities":
+            probs = np.clip(logits, 0.0, 1.0)
+            s = float(np.sum(probs))
+            probs = probs / s if s > 0 else np.full_like(probs, 1.0 / max(1, len(probs)))
+        else:
+            shifted = logits - np.max(logits)
+            exp_vals = np.exp(shifted)
+            probs = exp_vals / np.sum(exp_vals)
 
         labels = self.labels
         if len(labels) != len(probs):
@@ -472,7 +538,7 @@ class SequenceSignClassifier(BaseSignClassifier):
             label=best_label,
             confidence=best_conf,
             top_k=top_entries,
-            is_rest=(best_label == REST_LABEL),
+            is_rest=(best_label in _REST_LIKE_LABELS),
             inference_latency_ms=float(latency_ms),
         )
 
@@ -513,7 +579,12 @@ class SequenceSignClassifier(BaseSignClassifier):
         return out_path
 
     @classmethod
-    def load(cls, model_dir: Union[str, Path]) -> SequenceSignClassifier:
+    def load(
+        cls,
+        model_dir: Union[str, Path],
+        *,
+        provider: str = "auto",
+    ) -> SequenceSignClassifier:
         """Loads an ONNX temporal sign classifier bundle (`model.onnx` + `metadata.json`)."""
         import onnxruntime as ort
 
@@ -529,5 +600,24 @@ class SequenceSignClassifier(BaseSignClassifier):
         with open(meta_file, mode="r", encoding="utf-8") as mf:
             metadata = json.load(mf)
 
-        session = ort.InferenceSession(str(onnx_file), providers=["CPUExecutionProvider"])
+        providers = select_onnx_providers(provider)
+        sess_opts = ort.SessionOptions()
+        sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        session = ort.InferenceSession(str(onnx_file), sess_options=sess_opts, providers=providers)
         return cls(seq_len=int(metadata.get("seq_len", 30)), onnx_session=session, metadata=metadata)
+
+
+def load_sign_classifier(
+    model_dir: Union[str, Path],
+    *,
+    provider: str = "auto",
+) -> BaseSignClassifier:
+    """Auto-detects and loads either a dynamic ONNX `SequenceSignClassifier` or static `StaticSignClassifier`."""
+    bundle_dir = Path(model_dir)
+    if (bundle_dir / "model.onnx").exists():
+        return SequenceSignClassifier.load(bundle_dir, provider=provider)
+    if (bundle_dir / "model.joblib").exists():
+        return StaticSignClassifier.load(bundle_dir)
+    raise FileNotFoundError(
+        f"No model.onnx or model.joblib found in classifier directory: {bundle_dir}"
+    )
