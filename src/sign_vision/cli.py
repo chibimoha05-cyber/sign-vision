@@ -138,7 +138,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help"):
         print(
-            f"SignVision v{__version__} — Real-Time Sign Language & Robotics Vision CLI\n\n"
+            f"SignVision v{__version__} - Real-Time Sign Language & Robotics Vision CLI\n\n"
             "Commands:\n"
             "  serve        Launch web studio UI + robot WebSocket/MJPEG server (recommended)\n"
             "  live         Launch OpenCV Live Iraqi Sign Card Viewer\n"

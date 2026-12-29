@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
@@ -15,10 +15,9 @@ from sign_vision import __version__
 from sign_vision.capture import ThreadedCamera
 from sign_vision.engine import SignHandTracker
 from sign_vision.runtime import AsyncTrackerWorker
-from sign_vision.schema import SCHEMA_VERSION, TOTAL_FEATURE_DIM, FrameTrackingResult
-from sign_vision.translation.catalog import IDLE_LABEL, IRAQI_SIGN_CATALOG, SignSpec, get_sign_spec
+from sign_vision.schema import SCHEMA_VERSION, TOTAL_FEATURE_DIM
+from sign_vision.translation.catalog import IRAQI_SIGN_CATALOG, SignSpec
 from sign_vision.translation.classifier import BaseSignClassifier, SequenceSignClassifier, load_sign_classifier
-from sign_vision.translation.dataset import REST_LABEL, SequenceDatasetStore
 from sign_vision.translation.decoder import DecoderEvent, SentenceBuilder, SpeechHook, TemporalSignDecoder
 from sign_vision.translation.iraqi_live import IraqiSignRecognizer, LiveSignState
 
@@ -26,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 _LIVE_SPECS: Tuple[SignSpec, ...] = tuple(s for s in IRAQI_SIGN_CATALOG if s.kind != "idle")
 _SPEC_MAP: Dict[str, SignSpec] = {s.label: s for s in IRAQI_SIGN_CATALOG}
+_LIVE_LABELS = frozenset(s.label for s in _LIVE_SPECS)
 
 
 @dataclass
@@ -139,9 +139,13 @@ class SignVisionService:
         self._last_committed_sign: Optional[str] = None
         self._last_commit_wall: float = 0.0
         self._recent_events: List[Dict[str, Any]] = []
-        self._event_listeners: List[Callable[[Dict[str, Any]], None]] = []
 
         self._state: Dict[str, Any] = self._build_initial_state()
+
+    @property
+    def is_running(self) -> bool:
+        """Returns True while the background perception and streaming loop is active."""
+        return self._running
 
     def _build_initial_state(self) -> Dict[str, Any]:
         return {
@@ -239,6 +243,11 @@ class SignVisionService:
             self._speech.start()
 
         self._running = True
+        with self._lock:
+            self._state["running"] = True
+            self._state["synthetic"] = self.config.synthetic
+            self._state["backend"] = self._tracker.active_backend_name
+            self._state["delegate"] = self._tracker.active_delegate
         self._loop_thread = threading.Thread(target=self._run_loop, name="SignVisionServiceLoop", daemon=True)
         self._loop_thread.start()
         return self
@@ -269,10 +278,12 @@ class SignVisionService:
     def get_catalog(self) -> List[Dict[str, Any]]:
         """Returns catalog metadata, image URLs, and personal template counts for all 12 signs."""
         proto_counts = self._recognizer.prototype_counts
-        store = SequenceDatasetStore(self.config.capture_dir)
+        capture_root = Path(self.config.capture_dir)
         items: List[Dict[str, Any]] = []
         for spec in _LIVE_SPECS:
             img_file = self.assets_dir / f"{spec.label}.png"
+            label_dir = capture_root / spec.label
+            clip_count = sum(1 for _ in label_dir.glob("*.npz")) if label_dir.is_dir() else 0
             items.append(
                 {
                     "label": spec.label,
@@ -285,7 +296,7 @@ class SignVisionService:
                     "hint_ar": spec.hint_ar,
                     "image_url": f"/assets/signs/{spec.label}.png" if img_file.exists() else None,
                     "templates": proto_counts.get(spec.label, 0),
-                    "recorded_clips": store.count_clips(spec.label),
+                    "recorded_clips": clip_count,
                 }
             )
         return items
@@ -347,8 +358,10 @@ class SignVisionService:
             return dict(self._state)
 
     def start_teach(self, label: str, duration_sec: float = 1.3) -> Dict[str, Any]:
-        """Arms a 1.3s personal-style prototype capture for `label`."""
+        """Arms a 1.3s personal-style prototype capture for a valid catalog `label`."""
         clean = label.strip().upper()
+        if clean not in _LIVE_LABELS:
+            raise ValueError(f"Unknown sign label '{label}'. Expected one of: {sorted(_LIVE_LABELS)}")
         with self._lock:
             self._teach_target = clean
             self._teach_deadline = time.perf_counter() + max(0.4, float(duration_sec))
@@ -457,6 +470,25 @@ class SignVisionService:
                 fps_hist.pop(0)
             pipe_fps = sum(fps_hist) / len(fps_hist)
 
+            # Render overlays and compress JPEG outside the state lock to keep HTTP/WS non-blocking
+            draw_hands = self.show_hands
+            draw_face = self.show_face
+            if result is not None and (draw_hands or draw_face):
+                canvas = self._tracker.draw_overlays(
+                    frame_bgr,
+                    result,
+                    draw_hud=False,
+                    draw_kinematics=False,
+                    show_face=draw_face,
+                    show_hands=draw_hands,
+                    in_place=True,
+                )
+            else:
+                canvas = frame_bgr
+
+            ok_enc, buf = cv2.imencode(".jpg", canvas, [int(cv2.IMWRITE_JPEG_QUALITY), int(self.config.jpeg_quality)])
+            jpeg_bytes: Optional[bytes] = buf.tobytes() if ok_enc else None
+
             with self._lock:
                 # 1. Classification / recognition on fresh tracking outputs
                 if result is not None and is_fresh:
@@ -491,23 +523,9 @@ class SignVisionService:
                         )
                         self._status_banner_until = now + 2.0
 
-                # 3. Render lightweight clean annotated stream frame
-                if result is not None and (self.show_hands or self.show_face):
-                    canvas = self._tracker.draw_overlays(
-                        frame_bgr,
-                        result,
-                        draw_hud=False,
-                        draw_kinematics=False,
-                        show_face=self.show_face,
-                        show_hands=self.show_hands,
-                        in_place=True,
-                    )
-                else:
-                    canvas = frame_bgr
-
-                ok_enc, buf = cv2.imencode(".jpg", canvas, [int(cv2.IMWRITE_JPEG_QUALITY), int(self.config.jpeg_quality)])
-                if ok_enc:
-                    self._latest_jpeg = buf.tobytes()
+                # 3. Publish pre-encoded JPEG frame
+                if jpeg_bytes is not None:
+                    self._latest_jpeg = jpeg_bytes
                     self._jpeg_seq += 1
                     self._frame_cond.notify_all()
 

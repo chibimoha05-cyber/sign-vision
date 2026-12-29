@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+import mimetypes
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -79,7 +80,10 @@ def create_app(
 
     @app.post("/api/teach/{label}")
     async def teach_sign(label: str) -> Dict[str, Any]:
-        return svc.start_teach(label)
+        try:
+            return svc.start_teach(label)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.delete("/api/teach")
     async def clear_all_templates() -> Dict[str, Any]:
@@ -95,13 +99,14 @@ def create_app(
         target = svc.assets_dir / safe_name
         if not target.exists() or not target.is_file():
             raise HTTPException(status_code=404, detail=f"Sign card asset not found: {safe_name}")
-        return FileResponse(target, media_type="image/png")
+        media_type = mimetypes.guess_type(target.name)[0] or "image/png"
+        return FileResponse(target, media_type=media_type)
 
     @app.get("/stream/mjpeg")
     async def mjpeg_stream() -> StreamingResponse:
         async def _generator():
             last_seq = -1
-            while svc.get_state().get("running", False):
+            while svc.is_running:
                 jpeg, seq = await asyncio.to_thread(svc.wait_for_jpeg, last_seq, 0.4)
                 if jpeg is None or seq == last_seq:
                     await asyncio.sleep(0.02)

@@ -1,10 +1,9 @@
-"""Zero-dependency ONNX (opset 13) graph exporter for temporal sign sequence models.
+"""ONNX (opset 13) graph exporter for temporal sign sequence models.
 
-Compiles the complete SignVision Temporal Kinematic Pyramid + StandardScaler + MLP
-pipeline directly into a portable binary `model.onnx` file that accepts `(batch, T, F)`
-float32 sequences and emits `(batch, num_classes)` float32 logits with zero Python
-preprocessing required at runtime (compatible with ONNXRuntime CPU, CoreML, CUDA,
-and C++/ROS2 edge robot deployments).
+Compiles the SignVision Temporal Kinematic Pyramid + StandardScaler + MLP pipeline
+directly into a binary `model.onnx` file accepting `(batch, T, F)` float32 sequences
+and emitting `(batch, num_classes)` float32 logits with no Python preprocessing at
+runtime (compatible with ONNXRuntime CPU, CoreML, CUDA, and C++/ROS2 deployments).
 """
 
 from __future__ import annotations
@@ -247,10 +246,12 @@ def export_temporal_pyramid_mlp_onnx(
 
     opset_proto = _field_str(1, "") + _field_varint(2, 13)
 
+    from sign_vision import __version__
+
     model_parts = bytearray()
     model_parts += _field_varint(1, 7)  # ir_version = 7
     model_parts += _field_str(2, "sign_vision")
-    model_parts += _field_str(3, "0.5.0")
+    model_parts += _field_str(3, __version__)
     model_parts += _field_bytes(7, bytes(graph_parts))
     model_parts += _field_bytes(8, opset_proto)
 

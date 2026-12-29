@@ -540,7 +540,7 @@
         </div>
 
         <div id="paneApi" class="tab-pane api-pane hidden">
-          <span class="label">ws://&lt;host&gt;:8000/ws/events</span>
+          <span id="wsEndpointLabel" class="label">ws://&lt;host&gt;/ws/events</span>
           <pre id="apiJson" class="code">{}</pre>
         </div>
       </div>
@@ -565,22 +565,33 @@
 
     function buildGridOnce() {
       const grid = document.getElementById('signGrid');
-      grid.innerHTML = '';
+      grid.replaceChildren();
       tileEls = {};
       for (const s of catalog) {
         const tile = document.createElement('div');
         tile.className = 'sign-tile';
-        tile.title = `${s.name_en} — ${s.hint_en}`;
+        tile.title = `${s.name_en} - ${s.hint_en}`;
         tile.onclick = () => {
           selectedLabel = (selectedLabel === s.label) ? null : s.label;
           updateGridClasses(latestState?.active_sign, latestState?.prototype_counts || {});
           if (latestState) renderHero(latestState);
         };
-        tile.innerHTML = `
-          ${s.image_url ? `<img src="${s.image_url}" alt="${s.name_en}" loading="lazy" />` : ''}
-          <span class="proto-dot"></span>
-          <div class="tile-name">${s.name_ar}</div>
-        `;
+        if (s.image_url) {
+          const img = document.createElement('img');
+          img.src = s.image_url;
+          img.alt = s.name_en || s.label;
+          img.loading = 'lazy';
+          tile.appendChild(img);
+        }
+        const dot = document.createElement('span');
+        dot.className = 'proto-dot';
+        tile.appendChild(dot);
+
+        const nameEl = document.createElement('div');
+        nameEl.className = 'tile-name';
+        nameEl.textContent = s.name_ar || s.label;
+        tile.appendChild(nameEl);
+
         grid.appendChild(tile);
         tileEls[s.label] = tile;
       }
@@ -606,12 +617,18 @@
       thumb.className = 'thumb-hero' + (active ? ' detected' : (selectedLabel ? ' selected' : ''));
       if (shown !== lastHeroShown) {
         lastHeroShown = shown;
-        thumb.innerHTML = (spec && spec.image_url)
-          ? `<img src="${spec.image_url}" alt="${spec.name_en}" />`
-          : '—';
+        thumb.replaceChildren();
+        if (spec && spec.image_url) {
+          const img = document.createElement('img');
+          img.src = spec.image_url;
+          img.alt = spec.name_en || spec.label;
+          thumb.appendChild(img);
+        } else {
+          thumb.textContent = '-';
+        }
       }
 
-      document.getElementById('heroAr').textContent = spec ? spec.name_ar : (active || '—');
+      document.getElementById('heroAr').textContent = spec ? spec.name_ar : (active || '-');
       document.getElementById('heroEn').textContent = spec ? spec.name_en : (active || 'Ready');
 
       const pct = active ? Math.round((st.confidence || 0) * 100) : Math.round((st.candidate_progress || 0) * 100);
@@ -704,7 +721,8 @@
     }
 
     async function copyTranscript() {
-      const txt = latestState?.language === 'en'
+      const lang = latestState?.controls?.language;
+      const txt = lang === 'en'
         ? (latestState?.transcript_en || '')
         : (latestState?.transcript_ar || latestState?.transcript || '');
       if (txt && navigator.clipboard) await navigator.clipboard.writeText(txt);
@@ -719,13 +737,18 @@
 
     function connectWS() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${location.host}/ws/events`);
+      const wsUrl = `${proto}//${location.host}/ws/events`;
+      const wsLabel = document.getElementById('wsEndpointLabel');
+      if (wsLabel) wsLabel.textContent = wsUrl;
+      const ws = new WebSocket(wsUrl);
       ws.onopen = () => {
         document.getElementById('statusDot').className = 'status-dot ok';
       };
       ws.onmessage = (ev) => {
-        const msg = JSON.parse(ev.data);
-        if (msg.state) applyState(msg.state, msg.committed_event);
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.state) applyState(msg.state, msg.committed_event);
+        } catch (_err) {}
       };
       ws.onclose = () => {
         document.getElementById('statusDot').className = 'status-dot err';

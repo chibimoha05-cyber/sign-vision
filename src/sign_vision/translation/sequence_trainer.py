@@ -375,12 +375,22 @@ class SequenceModelTrainer:
             if groups_arr.shape[0] == n_clips and len(np.unique(groups_arr)) >= 2:
                 use_group_cv = True
 
+        split_iter: List[Tuple[np.ndarray, np.ndarray]] = []
+        eval_strategy = ""
         if use_group_cv and groups_arr is not None:
             eff_splits = max(2, min(n_splits, len(np.unique(groups_arr))))
             splitter = StratifiedGroupKFold(n_splits=eff_splits, shuffle=True, random_state=self.random_state)
-            split_iter = list(splitter.split(arr, y_idx, groups_arr))
-            eval_strategy = f"stratified_group_{eff_splits}fold"
-        else:
+            candidate_splits = list(splitter.split(arr, y_idx, groups_arr))
+            if all(len(np.unique(y_idx[tr_idx])) == n_classes and len(va_idx) > 0 for tr_idx, va_idx in candidate_splits):
+                split_iter = candidate_splits
+                eval_strategy = f"stratified_group_{eff_splits}fold"
+            else:
+                logger.warning(
+                    "Signer-grouped CV left a training fold missing one or more classes; "
+                    "falling back to clip-level StratifiedKFold."
+                )
+
+        if not split_iter:
             eff_splits = max(2, min(n_splits, min_class_count))
             splitter = StratifiedKFold(n_splits=eff_splits, shuffle=True, random_state=self.random_state)
             split_iter = list(splitter.split(arr, y_idx))

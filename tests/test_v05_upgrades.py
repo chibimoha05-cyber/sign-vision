@@ -171,20 +171,48 @@ def test_sequence_trainer_onnx_export_parity_and_autoload(tmp_path: Path) -> Non
     assert pred_clip.label == "HELLO"
 
 
+def test_sequence_trainer_group_cv_missing_class_fallback(tmp_path: Path) -> None:
+    """Falls back to clip-level StratifiedKFold if signer grouping leaves a train fold missing a class."""
+    pytest.importorskip("onnxruntime")
+    rng = np.random.default_rng(7)
+    X_list, y_list, g_list = [], [], []
+    # signer_0 only has HELLO, signer_1 only has WATER -> group split would omit a class in train fold
+    for lbl, signer in (("HELLO", "signer_0"), ("WATER", "signer_1")):
+        for _ in range(4):
+            clip = np.zeros((12, TOTAL_FEATURE_DIM), dtype=np.float32)
+            clip[:, 1] = 1.0
+            clip[:, RIGHT_BLOCK_START + 3 : RIGHT_BLOCK_START + 63] = (0.3 if lbl == "HELLO" else -0.3) + rng.normal(
+                0.0, 0.02, size=(12, 60)
+            ).astype(np.float32)
+            X_list.append(clip)
+            y_list.append(lbl)
+            g_list.append(signer)
+
+    trainer = SequenceModelTrainer(arch="temporal_mlp", augment_copies=0, max_iter=60, random_state=42)
+    report = trainer.train_and_export(np.stack(X_list, axis=0), y_list, tmp_path / "fallback_onnx", groups=g_list, n_splits=2)
+    assert report["evaluation_strategy"].startswith("stratified_clip_")
+    assert (tmp_path / "fallback_onnx" / "model.onnx").exists()
+
+
 def test_robot_web_server_api_and_websocket(tmp_path: Path) -> None:
     """Verifies FastAPI Studio & Robot API endpoints and WebSocket telemetry in synthetic mode."""
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
     from fastapi.testclient import TestClient
     from sign_vision.server import SignVisionServiceConfig, create_app
 
+    clips_dir = tmp_path / "clips"
     cfg = SignVisionServiceConfig(
         synthetic=True,
         enable_face_tracking=False,
         prototypes_path=str(tmp_path / "proto.npz"),
-        capture_dir=str(tmp_path / "clips"),
+        capture_dir=str(clips_dir),
     )
     app = create_app(config=cfg)
 
     with TestClient(app) as client:
+        assert app.state.service.is_running is True
+
         # Allow a moment for synthetic worker loop to emit first frame
         time.sleep(0.25)
 
@@ -200,6 +228,7 @@ def test_robot_web_server_api_and_websocket(tmp_path: Path) -> None:
 
         r_cat = client.get("/api/catalog")
         assert r_cat.status_code == 200
+        assert not clips_dir.exists()  # GET /api/catalog must stay read-only
         signs = r_cat.json()["signs"]
         assert len(signs) == 12
         assert any(s["label"] == "THANK_YOU" and s["name_ar"] == "شكراً" for s in signs)
@@ -216,6 +245,9 @@ def test_robot_web_server_api_and_websocket(tmp_path: Path) -> None:
         r_teach = client.post("/api/teach/HELLO")
         assert r_teach.status_code == 200
         assert r_teach.json()["status"] == "armed"
+
+        r_bad_teach = client.post("/api/teach/NOT_A_SIGN")
+        assert r_bad_teach.status_code == 400
 
         with client.websocket_connect("/ws/events") as ws:
             msg = ws.receive_json()

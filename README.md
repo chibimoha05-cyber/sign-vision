@@ -16,12 +16,12 @@
 
 ## What's Inside
 
-**SignVision** is a cross-platform sign language perception and translation engine built for laptops (including **Apple Silicon MacBooks** via LiteRT Metal GPU + ONNXRuntime) and **headless robots / smart cameras** (Raspberry Pi, Jetson, Linux mini-PCs):
+**SignVision** is a cross-platform sign language perception and translation engine built for laptops (Linux, Windows, and **Apple Silicon MacBooks** via CPU XNNPACK + ONNXRuntime) and **headless robots / smart cameras** (Raspberry Pi, Jetson, Linux mini-PCs):
 
-- **Web Studio & Robot Telemetry Server (`sign-vision serve`)**: Headless-capable FastAPI server streaming low-latency MJPEG video (`/stream/mjpeg`), real-time 20 Hz WebSocket sign events (`/ws/events`), full Arabic/English RTL captioning, clickable 12-sign Iraqi reference deck, and one-click personal style teaching.
+- **Web Studio & Robot Telemetry Server (`sign-vision serve`)**: Headless-capable FastAPI server streaming low-latency MJPEG video (`/stream/mjpeg`), real-time WebSocket sign events (`/ws/events`), Arabic/English RTL captioning, clickable 12-sign Iraqi reference deck, and one-click personal style teaching.
 - **Native macOS / Linux / Windows Support**: Clean `AVFoundation` (macOS), `V4L2` (Linux), and `DSHOW/MSMF` (Windows) camera pipelines, `run_macos.sh` with `uv` Python 3.12 pinning, Arabic RTL shaping (`arabic-reshaper` + `python-bidi`), and macOS native Arabic TTS (`say -v Majed`).
-- **Frozen `v4_182` Feature Contract**: 182 `float32` biomechanical features per frame — two symmetric hands (154-D: normalized 3D landmarks, finger curls, splays, pinches) + 33-point selective anatomical face mesh (28-D: nose-anchored offsets, 6-zone hand-to-face distances, and 7 non-manual markers).
-- **Dynamic Sequence ONNX Trainer (`sign-vision train-seq`)**: Trains temporal sign models over recorded `(N, 30, 182)` `.npz` clips using leak-free signer-grouped cross-validation (`StratifiedGroupKFold`), biomechanical clip augmentation, and zero-dependency self-contained **ONNX opset-13 export** (`< 0.1 ms` inference on M1 CPU; optional PyTorch 1D-TCN via `.[train]`).
+- **Frozen `v4_182` Feature Contract**: 182 `float32` biomechanical features per frame: two symmetric hands (154-D: normalized 3D landmarks, finger curls, splays, pinches) + 33-point selective anatomical face mesh (28-D: nose-anchored offsets, 6-zone hand-to-face distances, and 7 non-manual markers).
+- **Dynamic Sequence ONNX Trainer (`sign-vision train-seq`)**: Trains temporal sign models over recorded `(N, 30, 182)` `.npz` clips using leak-free signer-grouped cross-validation (`StratifiedGroupKFold`), biomechanical clip augmentation, and self-contained **ONNX opset-13 export** (optional PyTorch 1D-TCN via `.[train]`).
 
 ---
 
@@ -74,10 +74,10 @@ sign-vision serve --host 0.0.0.0 --port 8000 --no-browser --speak
 ```
 - **Monitor from any laptop / tablet / phone on Wi-Fi**: open `http://<robot-ip>:8000`
 - **Subscribe from robot control code (Python / ROS2 / ESP32 bridge)**:
-  - `GET /api/health` — FPS, latency, backend, delegate
-  - `GET /api/state` — current sign, Arabic/English translation, hand/face presence, NMMs
-  - `WS /ws/events` — real-time JSON telemetry + instant `committed_event` triggers
-  - `GET /stream/mjpeg` — annotated live video stream
+  - `GET /api/health`: FPS, latency, backend, delegate
+  - `GET /api/state`: current sign, Arabic/English translation, hand/face presence, NMMs
+  - `WS /ws/events`: real-time JSON telemetry + instant `committed_event` triggers
+  - `GET /stream/mjpeg`: annotated live video stream
 
 ---
 
@@ -141,12 +141,12 @@ sign-vision/
 │       ├── catalog.py                    # 12 Iraqi signs + _IDLE_ metadata (AR + EN)
 │       ├── dataset.py                    # Static CSV & dynamic .npz I/O with signer metadata
 │       ├── classifier.py                 # StaticSignClassifier, SequenceSignClassifier & auto-loader
-│       ├── onnx_export.py                # Zero-dependency ONNX opset-13 temporal graph exporter
+│       ├── onnx_export.py                # Standalone ONNX opset-13 temporal graph exporter
 │       ├── sequence_trainer.py           # Leak-free CV trainer + biomechanical augmentation
 │       ├── spotter.py                    # HybridSignSpotter, gap interpolation & quality gate
 │       ├── iraqi_live.py                 # Real-time Iraqi sign recognizer + personal templates
 │       └── decoder.py                    # TemporalSignDecoder, SentenceBuilder & Arabic SpeechHook
-└── tests/                                # Comprehensive unit, spatial, ONNX, and server tests
+└── tests/                                # Unit, spatial, ONNX, and server test suite
 ```
 
 ## Verification
@@ -157,4 +157,4 @@ sign-vision/
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT (see [LICENSE](LICENSE)).
