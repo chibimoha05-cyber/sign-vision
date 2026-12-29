@@ -38,22 +38,16 @@ sys.path.insert(0, os.path.join(_project_root, "src"))
 from sign_vision import __version__
 from sign_vision.capture import ThreadedCamera
 from sign_vision.engine import SignHandTracker
+from sign_vision.platform_utils import can_open_gui, find_unicode_font, shape_rtl_text
 from sign_vision.schema import SCHEMA_VERSION, TOTAL_FEATURE_DIM
-from sign_vision.translation.classifier import SignPrediction, StaticSignClassifier
+from sign_vision.translation.classifier import (
+    BaseSignClassifier,
+    SignPrediction,
+    StaticSignClassifier,
+    load_sign_classifier,
+)
 from sign_vision.translation.dataset import REST_LABEL
 from sign_vision.translation.decoder import DecoderEvent, SentenceBuilder, SpeechHook, TemporalSignDecoder
-
-_FONT_CANDIDATES = (
-    "/usr/share/fonts/noto/NotoSansArabic-Regular.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
-    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
-    "C:/Windows/Fonts/tahoma.ttf",
-    "C:/Windows/Fonts/arial.ttf",
-    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-)
 
 _CACHED_FONT_PATH: Optional[str] = None
 _FONT_SEARCHED: bool = False
@@ -67,11 +61,8 @@ def _find_unicode_font() -> Optional[str]:
     if _FONT_SEARCHED:
         return _CACHED_FONT_PATH
     _FONT_SEARCHED = True
-    for candidate in _FONT_CANDIDATES:
-        if os.path.exists(candidate):
-            _CACHED_FONT_PATH = candidate
-            return candidate
-    return None
+    _CACHED_FONT_PATH = find_unicode_font()
+    return _CACHED_FONT_PATH
 
 
 def _get_unicode_font(font_size: int) -> Any:
@@ -106,14 +97,15 @@ def _render_unicode_layer(
 
     from PIL import Image, ImageDraw
 
+    shaped_text = shape_rtl_text(text)
     font = _get_unicode_font(font_size)
-    bbox = font.getbbox(text)
+    bbox = font.getbbox(shaped_text)
     text_w = min(max_width, max(1, int(bbox[2] - min(0, bbox[0])) + 8))
     text_h = max(1, int(bbox[3] - min(0, bbox[1])) + 8)
 
     pil_mask = Image.new("L", (text_w, text_h), 0)
     draw = ImageDraw.Draw(pil_mask)
-    draw.text((max(0, -bbox[0]) + 2, max(0, -bbox[1]) + 2), text, fill=255, font=font)
+    draw.text((max(0, -bbox[0]) + 2, max(0, -bbox[1]) + 2), shaped_text, fill=255, font=font)
 
     alpha = (np.asarray(pil_mask, dtype=np.float32) / 255.0)[:, :, np.newaxis]
     bgr_color = np.array(color_bgr, dtype=np.float32).reshape(1, 1, 3)
@@ -317,11 +309,13 @@ def run_translator(
         inference_width=width,
         preferred_backend=preferred_backend,
         enable_face_tracking=enable_face_tracking,
+        enable_gestures=False,
     )
 
     synthetic_prototypes: Optional[dict[str, np.ndarray]] = None
+    classifier: BaseSignClassifier
     if model_dir is not None:
-        classifier = StaticSignClassifier.load(model_dir)
+        classifier = load_sign_classifier(model_dir)
         classifier.validate_runtime_compatibility(
             tracker.active_backend_name,
             feature_dim=TOTAL_FEATURE_DIM,
@@ -364,7 +358,7 @@ def run_translator(
             print(f"Warning: Could not open camera {camera_id} ({exc}). Switching to synthetic demo mode.")
             demo_synthetic = True
 
-    can_display = not headless and (os.environ.get("DISPLAY") is not None or sys.platform == "win32")
+    can_display = can_open_gui(headless=headless)
     window_name = f"SignVision v{__version__} - Live Sign Language Translator"
     if can_display:
         cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)

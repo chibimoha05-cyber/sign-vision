@@ -1,8 +1,8 @@
 """Unified static CSV and dynamic sequence (.npz) dataset I/O for sign translation.
 
-Supports the frozen v3_154 symmetric two-hand feature vector contract, strict
+Supports the frozen v4_182 symmetric two-hand + face feature vector contract, strict
 schema and finite-value validation, reserved background/rest class handling,
-and UTF-8 / Arabic label persistence across Linux and Windows filesystems.
+and UTF-8 / Arabic label persistence across macOS, Linux, and Windows filesystems.
 """
 
 from __future__ import annotations
@@ -452,6 +452,7 @@ def load_sequence_dataset(
 
     clips_x: List[np.ndarray] = []
     clips_y: List[str] = []
+    clips_signers: List[str] = []
     label_counts: Dict[str, int] = {}
     backend_counts: Dict[str, int] = {}
     inferred_seq_len = expected_seq_len
@@ -486,8 +487,10 @@ def load_sequence_dataset(
 
         label = str(meta["label"])
         backend = str(meta.get("backend", "unknown"))
+        signer = str(meta.get("signer_id", "default_signer"))
         clips_x.append(frames)
         clips_y.append(label)
+        clips_signers.append(signer)
         label_counts[label] = label_counts.get(label, 0) + 1
         backend_counts[backend] = backend_counts.get(backend, 0) + 1
 
@@ -505,5 +508,7 @@ def load_sequence_dataset(
         "label_counts": dict(sorted(label_counts.items())),
         "backends": dict(sorted(backend_counts.items())),
         "primary_backend": primary_backend,
+        "clip_signers": clips_signers,
+        "unique_signers": sorted(set(clips_signers)),
     }
     return X, y, metadata

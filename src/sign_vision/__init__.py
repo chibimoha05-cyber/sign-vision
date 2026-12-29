@@ -61,6 +61,18 @@ from sign_vision.transforms import (
     normalize_landmarks,
 )
 from sign_vision.engine import SignHandTracker, SignHandTrackerOptions
+from sign_vision.platform_utils import (
+    can_open_gui,
+    find_macos_arabic_voice,
+    find_unicode_font,
+    has_arabic,
+    is_apple_silicon,
+    is_macos,
+    select_onnx_providers,
+    shape_rtl_text,
+)
+from sign_vision.rendering import draw_tracking_overlays
+from sign_vision.runtime import AsyncTrackerWorker
 from sign_vision.translation import (
     IDLE_LABEL,
     IRAQI_SIGN_CATALOG,
@@ -74,6 +86,7 @@ from sign_vision.translation import (
     SentenceBuilder,
     SequenceBuffer,
     SequenceDatasetStore,
+    SequenceModelTrainer,
     SequenceSignClassifier,
     SignPrediction,
     SignSpec,
@@ -83,19 +96,22 @@ from sign_vision.translation import (
     StaticDatasetStore,
     StaticSignClassifier,
     TemporalSignDecoder,
+    augment_sequence_clip,
     build_static_csv_header,
     evaluate_clip_quality,
+    extract_temporal_pyramid_features,
     get_sign_spec,
     interpolate_short_gaps,
     is_in_signing_zone,
     list_sign_labels,
     load_sequence_dataset,
+    load_sign_classifier,
     load_static_dataset,
     resample_sequence,
     save_sequence_clip,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "SignHandTracker",

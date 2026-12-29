@@ -14,6 +14,12 @@ from sign_vision.translation.classifier import (
     SequenceSignClassifier,
     SignPrediction,
     StaticSignClassifier,
+    load_sign_classifier,
+)
+from sign_vision.translation.sequence_trainer import (
+    SequenceModelTrainer,
+    augment_sequence_clip,
+    extract_temporal_pyramid_features,
 )
 from sign_vision.translation.dataset import (
     REST_LABEL,
@@ -66,6 +72,10 @@ __all__ = [
     "StaticSignClassifier",
     "SequenceBuffer",
     "SequenceSignClassifier",
+    "load_sign_classifier",
+    "SequenceModelTrainer",
+    "augment_sequence_clip",
+    "extract_temporal_pyramid_features",
     "DecoderEvent",
     "TemporalSignDecoder",
     "SentenceBuilder",

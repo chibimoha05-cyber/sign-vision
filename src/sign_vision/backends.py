@@ -25,18 +25,27 @@ class RTMPoseBackend:
     def __init__(
         self,
         mode: str = "lightweight",
-        device: str = "cpu",
+        device: str = "auto",
         min_score: float = 0.30,
     ) -> None:
         """Initializes RTMPose and RTMDet models via rtmlib.
 
         Args:
             mode: 'lightweight' (RTMDet-Nano + RTMPose-M) or 'balanced'.
-            device: 'cpu' or 'cuda'.
+            device: 'auto', 'cpu', 'cuda', or 'mps'.
             min_score: Minimum mean keypoint confidence threshold.
         """
         self.mode = mode
-        self.device = device
+        if device == "auto":
+            try:
+                import onnxruntime as ort
+
+                provs = ort.get_available_providers()
+                self.device = "cuda" if "CUDAExecutionProvider" in provs else "cpu"
+            except Exception:
+                self.device = "cpu"
+        else:
+            self.device = device
         self.min_score = float(min_score)
         self.hand_model: Any = None
         self._is_initialized = False

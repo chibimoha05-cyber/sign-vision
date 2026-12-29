@@ -1,4 +1,4 @@
-ق#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Live inspector and HUD viewer for hand and face tracking."""
 
 from __future__ import annotations
@@ -28,7 +28,9 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(_project_root, "src"))
 
+from sign_vision import __version__
 from sign_vision.capture import ThreadedCamera
+from sign_vision.platform_utils import can_open_gui
 from sign_vision.transforms import HandStabilizer
 from sign_vision.engine import SignHandTracker
 
@@ -131,13 +133,13 @@ def run_inspector(
 ) -> None:
     """Main execution loop for live camera inspection or synthetic benchmarking."""
     print("=" * 70)
-    print("  SIGNVISION v0.4.0 - REAL-TIME HAND & FACE TRACKING HUD (v4_182)")
+    print(f"  SIGNVISION v{__version__} - REAL-TIME HAND & FACE TRACKING HUD (v4_182)")
     print("=" * 70)
     print(f"Mode: {'SYNTHETIC BENCHMARK' if benchmark_synthetic else f'CAMERA {camera_id}'}")
     print(f"Native Resolution: {width}x{height} @ {target_fps} FPS | Anti-Blur: {anti_blur_mode} | Face: {enable_face_tracking}")
     print(f"1-Euro Smoothing: {enable_smoothing} | Preferred Backend: {preferred_backend}")
 
-    can_display = not headless and (os.environ.get("DISPLAY") is not None or sys.platform == "win32")
+    can_display = can_open_gui(headless=headless)
 
     print(f"Display Window: {'Enabled' if can_display else 'Headless / Benchmark-only'}")
     print("-" * 70)
@@ -184,7 +186,7 @@ def run_inspector(
     latency_history = []
     show_kinematics = True
     show_face = enable_face_tracking
-    window_name = "SignVision v0.4.0 - Real-Time Hand & Face Tracking HUD"
+    window_name = f"SignVision v{__version__} - Real-Time Hand & Face Tracking HUD"
 
     display_w = max(640, min(1280, width * 3 // 2 if width <= 640 else width))
     display_h = max(480, min(960, height * 3 // 2 if height <= 480 else height))
@@ -301,7 +303,7 @@ def run_inspector(
             cv2.destroyAllWindows()
 
     print("\n" + "=" * 70)
-    print("  SESSION BENCHMARK REPORT (SignVision v0.4.0)")
+    print(f"  SESSION BENCHMARK REPORT (SignVision v{__version__})")
     print("=" * 70)
     print(f"Total Frames Processed: {frame_idx}")
     print(f"Active Engine:          {tracker.active_backend_name.upper()}")

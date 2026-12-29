@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.join(_project_root, "src"))
 from sign_vision import __version__
 from sign_vision.capture import ThreadedCamera
 from sign_vision.engine import SignHandTracker
+from sign_vision.platform_utils import can_open_gui
 from sign_vision.schema import SCHEMA_VERSION, TOTAL_FEATURE_DIM, FrameTrackingResult
 from sign_vision.translation.dataset import (
     REST_LABEL,
@@ -209,7 +210,7 @@ def record_static_dataset(
             print(f"Warning: Could not open camera {camera_id} ({exc}). Switching to synthetic mode.")
             synthetic = True
 
-    can_display = not headless and (os.environ.get("DISPLAY") is not None or sys.platform == "win32")
+    can_display = can_open_gui(headless=headless)
     window_name = f"SignVision Static Recorder - '{label}'"
     if can_display:
         cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
@@ -372,7 +373,7 @@ def record_sequence_dataset(
             print(f"Warning: Could not open camera {camera_id} ({exc}). Switching to synthetic mode.")
             synthetic = True
 
-    can_display = not headless and (os.environ.get("DISPLAY") is not None or sys.platform == "win32")
+    can_display = can_open_gui(headless=headless)
     window_name = f"SignVision Sequence Recorder - '{label}'"
     if can_display:
         cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)

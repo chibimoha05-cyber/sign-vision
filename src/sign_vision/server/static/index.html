@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SignVision</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0b0d10;
+      --surface: #12161b;
+      --surface-2: #171c22;
+      --border: rgba(255, 255, 255, 0.075);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --ink: #eef2f6;
+      --ink-muted: #8a97a6;
+      --ink-subtle: #55616e;
+      --accent: #34d399;
+      --accent-soft: rgba(52, 211, 153, 0.12);
+      --amber: #f5b942;
+      --radius: 12px;
+      --font-ui: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-ar: "IBM Plex Sans Arabic", "SF Arabic", "Geeza Pro", "Noto Sans Arabic", sans-serif;
+      --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-ui);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    header {
+      height: 60px;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      background: rgba(11, 13, 16, 0.85);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+
+    .brand-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .status-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ink-subtle);
+    }
+    .status-dot.ok { background: var(--accent); }
+    .status-dot.err { background: #ef4444; }
+
+    main {
+      flex: 1;
+      width: 100%;
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 28px 28px 36px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(340px, 420px);
+      gap: 28px;
+      align-items: start;
+    }
+
+    @media (max-width: 1020px) {
+      main {
+        grid-template-columns: 1fr;
+        padding: 20px;
+        gap: 20px;
+      }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    /* Left Column: Clean Camera + Transcript */
+    .stage-col {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      min-width: 0;
+    }
+
+    .viewport {
+      position: relative;
+      background: #06080a;
+      aspect-ratio: 4 / 3;
+      max-height: 58vh;
+      width: 100%;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+    }
+
+    .viewport img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .toast {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(11, 13, 16, 0.9);
+      border: 1px solid rgba(245, 185, 66, 0.55);
+      color: var(--amber);
+      font-size: 12px;
+      font-weight: 500;
+      display: none;
+      white-space: nowrap;
+      backdrop-filter: blur(8px);
+    }
+    .toast.visible { display: block; }
+
+    .controls-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      flex-wrap: wrap;
+    }
+
+    .btn-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    button {
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 12px;
+      cursor: pointer;
+      transition: color 0.14s, border-color 0.14s, background 0.14s;
+    }
+
+    button:hover {
+      color: var(--ink);
+      border-color: var(--border-strong);
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    button.active {
+      color: var(--accent);
+      border-color: rgba(52, 211, 153, 0.4);
+      background: var(--accent-soft);
+    }
+
+    button.primary {
+      color: var(--ink);
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+    }
+
+    button.ghost {
+      border-color: transparent;
+      padding: 5px 9px;
+    }
+    button.ghost:hover {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: transparent;
+    }
+
+    /* Transcript */
+    .transcript-card {
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .row-between {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-subtle);
+    }
+
+    .transcript-body {
+      min-height: 64px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 4px;
+    }
+
+    .transcript-ar {
+      font-family: var(--font-ar);
+      font-size: 28px;
+      font-weight: 600;
+      line-height: 1.45;
+      color: var(--ink);
+      direction: rtl;
+      text-align: right;
+    }
+
+    .transcript-en {
+      font-size: 14px;
+      color: var(--ink-muted);
+    }
+
+    .placeholder {
+      color: var(--ink-subtle);
+      font-weight: 400;
+      font-size: 18px;
+    }
+
+    /* Right Column: Detected Sign + Quiet Grid */
+    .side-col {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      min-width: 0;
+    }
+
+    .detected-card {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .detected-top {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .thumb-hero {
+      width: 84px;
+      height: 84px;
+      border-radius: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      color: var(--ink-subtle);
+      font-size: 18px;
+      transition: border-color 0.16s;
+    }
+
+    .thumb-hero.detected { border-color: rgba(52, 211, 153, 0.65); }
+    .thumb-hero.selected { border-color: rgba(245, 185, 66, 0.65); }
+    .thumb-hero img { width: 100%; height: 100%; object-fit: cover; }
+
+    .detected-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .detected-ar {
+      font-family: var(--font-ar);
+      font-size: 26px;
+      font-weight: 700;
+      line-height: 1.25;
+      direction: rtl;
+      text-align: right;
+      color: var(--ink);
+    }
+
+    .detected-sub {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    .conf {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--accent);
+    }
+
+    .bar-track {
+      width: 100%;
+      height: 3px;
+      background: rgba(255, 255, 255, 0.06);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.1s linear;
+    }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 4px;
+      padding: 12px 16px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .tab {
+      border: none;
+      border-radius: 0;
+      padding: 8px 10px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-subtle);
+      border-bottom: 2px solid transparent;
+      background: transparent;
+    }
+
+    .tab:hover { background: transparent; color: var(--ink-muted); }
+    .tab.active {
+      background: transparent;
+      color: var(--ink);
+      border-bottom-color: var(--accent);
+    }
+
+    .tab-pane { padding: 16px; }
+    .hidden { display: none !important; }
+
+    /* Clean 4x3 Sign Grid */
+    .sign-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .sign-tile {
+      position: relative;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: border-color 0.14s, transform 0.14s;
+    }
+
+    .sign-tile:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+    .sign-tile.active { border-color: var(--accent); }
+    .sign-tile.selected { border-color: var(--amber); }
+
+    .sign-tile img {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      object-fit: cover;
+      display: block;
+    }
+
+    .tile-name {
+      padding: 5px 4px;
+      text-align: center;
+      font-family: var(--font-ar);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      background: var(--surface-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sign-tile.active .tile-name { color: var(--accent); }
+
+    .proto-dot {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--amber);
+      display: none;
+    }
+
+    /* Clean API Pane */
+    .api-pane {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    pre.code {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.55;
+      color: var(--ink-muted);
+      overflow-x: auto;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>SignVision</span>
+    </div>
+    <div class="status-line">
+      <span id="statusDot" class="status-dot"></span>
+      <span id="statusText">Connecting</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage-col">
+      <div class="card">
+        <div class="viewport">
+          <img id="videoFeed" src="/stream/mjpeg" alt="Camera feed" />
+          <div id="teachToast" class="toast"></div>
+        </div>
+        <div class="controls-bar">
+          <div class="btn-group">
+            <button id="btnHands" class="active" onclick="toggleCtrl('show_hands')">Hands</button>
+            <button id="btnFace" class="active" onclick="toggleCtrl('show_face')">Face</button>
+            <button id="btnSpeak" onclick="toggleCtrl('speak_enabled')">Voice</button>
+          </div>
+          <div class="btn-group">
+            <button id="btnLangAr" class="active" onclick="setLang('ar')">عربي</button>
+            <button id="btnLangEn" onclick="setLang('en')">EN</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card transcript-card">
+        <div class="row-between">
+          <span class="label">Translation</span>
+          <div class="btn-group">
+            <button class="ghost" onclick="sendAction('speak_now')">Speak</button>
+            <button class="ghost" onclick="copyTranscript()">Copy</button>
+            <button class="ghost" onclick="sendAction('backspace')">Undo</button>
+            <button class="ghost" onclick="sendAction('clear_transcript')">Clear</button>
+          </div>
+        </div>
+        <div class="transcript-body">
+          <div id="transcriptAr" class="transcript-ar"><span class="placeholder">ابدأ الإشارة...</span></div>
+          <div id="transcriptEn" class="transcript-en hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="side-col">
+      <div class="card detected-card">
+        <div class="detected-top">
+          <div id="heroThumb" class="thumb-hero">—</div>
+          <div class="detected-info">
+            <div id="heroAr" class="detected-ar">—</div>
+            <div class="detected-sub">
+              <span id="heroEn">Ready</span>
+              <span id="heroConf" class="conf"></span>
+            </div>
+          </div>
+        </div>
+        <div class="bar-track"><div id="heroBar" class="bar-fill"></div></div>
+        <div class="row-between">
+          <span id="heroHint" class="label"></span>
+          <div class="btn-group">
+            <button class="primary" onclick="teachSelected()">Teach</button>
+            <button class="ghost" onclick="sendAction('reset')">Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="tabs">
+          <button id="tabSigns" class="tab active" onclick="switchTab('signs')">Signs</button>
+          <button id="tabApi" class="tab" onclick="switchTab('api')">API</button>
+        </div>
+
+        <div id="paneSigns" class="tab-pane">
+          <div id="signGrid" class="sign-grid"></div>
+        </div>
+
+        <div id="paneApi" class="tab-pane api-pane hidden">
+          <span class="label">ws://&lt;host&gt;:8000/ws/events</span>
+          <pre id="apiJson" class="code">{}</pre>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    let catalog = [];
+    let catalogMap = {};
+    let tileEls = {};
+    let selectedLabel = null;
+    let lastHeroShown = '__init__';
+    let latestState = null;
+
+    async function loadCatalog() {
+      const res = await fetch('/api/catalog');
+      const data = await res.json();
+      catalog = data.signs || [];
+      catalogMap = Object.fromEntries(catalog.map(s => [s.label, s]));
+      buildGridOnce();
+    }
+
+    function buildGridOnce() {
+      const grid = document.getElementById('signGrid');
+      grid.innerHTML = '';
+      tileEls = {};
+      for (const s of catalog) {
+        const tile = document.createElement('div');
+        tile.className = 'sign-tile';
+        tile.title = `${s.name_en} — ${s.hint_en}`;
+        tile.onclick = () => {
+          selectedLabel = (selectedLabel === s.label) ? null : s.label;
+          updateGridClasses(latestState?.active_sign, latestState?.prototype_counts || {});
+          if (latestState) renderHero(latestState);
+        };
+        tile.innerHTML = `
+          ${s.image_url ? `<img src="${s.image_url}" alt="${s.name_en}" loading="lazy" />` : ''}
+          <span class="proto-dot"></span>
+          <div class="tile-name">${s.name_ar}</div>
+        `;
+        grid.appendChild(tile);
+        tileEls[s.label] = tile;
+      }
+    }
+
+    function updateGridClasses(activeSign = null, protoCounts = {}) {
+      for (const s of catalog) {
+        const tile = tileEls[s.label];
+        if (!tile) continue;
+        tile.classList.toggle('active', s.label === activeSign);
+        tile.classList.toggle('selected', s.label === selectedLabel);
+        const dot = tile.querySelector('.proto-dot');
+        if (dot) dot.style.display = (protoCounts[s.label] ?? 0) > 0 ? 'block' : 'none';
+      }
+    }
+
+    function renderHero(st) {
+      const active = st.active_sign;
+      const shown = active || selectedLabel;
+      const spec = shown ? catalogMap[shown] : null;
+      const thumb = document.getElementById('heroThumb');
+
+      thumb.className = 'thumb-hero' + (active ? ' detected' : (selectedLabel ? ' selected' : ''));
+      if (shown !== lastHeroShown) {
+        lastHeroShown = shown;
+        thumb.innerHTML = (spec && spec.image_url)
+          ? `<img src="${spec.image_url}" alt="${spec.name_en}" />`
+          : '—';
+      }
+
+      document.getElementById('heroAr').textContent = spec ? spec.name_ar : (active || '—');
+      document.getElementById('heroEn').textContent = spec ? spec.name_en : (active || 'Ready');
+
+      const pct = active ? Math.round((st.confidence || 0) * 100) : Math.round((st.candidate_progress || 0) * 100);
+      document.getElementById('heroConf').textContent = active ? `${pct}%` : '';
+      document.getElementById('heroBar').style.width = `${Math.max(0, Math.min(100, pct))}%`;
+      document.getElementById('heroHint').textContent = selectedLabel && !active ? 'Selected' : '';
+    }
+
+    function applyState(st, committed) {
+      latestState = st;
+      document.getElementById('statusText').textContent = `${(st.pipeline_fps || 0).toFixed(0)} FPS · ${(st.latency_ms || 0).toFixed(0)} ms`;
+
+      const c = st.controls || {};
+      document.getElementById('btnHands').className = c.show_hands ? 'active' : '';
+      document.getElementById('btnFace').className = c.show_face ? 'active' : '';
+      document.getElementById('btnSpeak').className = c.speak_enabled ? 'active' : '';
+      document.getElementById('btnLangAr').className = c.language !== 'en' ? 'active' : '';
+      document.getElementById('btnLangEn').className = c.language === 'en' ? 'active' : '';
+
+      const arEl = document.getElementById('transcriptAr');
+      const enEl = document.getElementById('transcriptEn');
+      if (c.language === 'en') {
+        arEl.classList.add('hidden');
+        enEl.classList.remove('hidden');
+        enEl.textContent = st.transcript_en || 'Start signing...';
+      } else {
+        arEl.classList.remove('hidden');
+        enEl.classList.add('hidden');
+        if (st.transcript_ar) {
+          arEl.textContent = st.transcript_ar;
+        } else {
+          arEl.innerHTML = '<span class="placeholder">ابدأ الإشارة...</span>';
+        }
+      }
+
+      const toast = document.getElementById('teachToast');
+      if (st.teach?.target) {
+        const nm = catalogMap[st.teach.target]?.name_en || st.teach.target;
+        toast.textContent = `Perform ${nm} · ${st.teach.remaining_sec.toFixed(1)}s`;
+        toast.className = 'toast visible';
+      } else if (st.teach?.banner) {
+        toast.textContent = st.teach.banner;
+        toast.className = 'toast visible';
+      } else {
+        toast.className = 'toast';
+      }
+
+      renderHero(st);
+      updateGridClasses(st.active_sign, st.prototype_counts || {});
+
+      document.getElementById('apiJson').textContent = JSON.stringify({
+        sign: st.active_sign,
+        arabic: st.active_name_ar,
+        confidence: st.confidence,
+        committed: committed || null,
+        fps: st.pipeline_fps,
+        latency_ms: st.latency_ms,
+      }, null, 2);
+    }
+
+    async function toggleCtrl(key) {
+      if (!latestState) return;
+      await fetch('/api/controls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [key]: !Boolean(latestState.controls?.[key]) }),
+      });
+    }
+
+    async function setLang(lang) {
+      await fetch('/api/controls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ language: lang }),
+      });
+    }
+
+    async function sendAction(action) {
+      await fetch('/api/controls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+    }
+
+    async function teachSelected() {
+      const target = selectedLabel || latestState?.active_sign || catalog[0]?.label;
+      if (!target) return;
+      await fetch(`/api/teach/${encodeURIComponent(target)}`, { method: 'POST' });
+    }
+
+    async function copyTranscript() {
+      const txt = latestState?.language === 'en'
+        ? (latestState?.transcript_en || '')
+        : (latestState?.transcript_ar || latestState?.transcript || '');
+      if (txt && navigator.clipboard) await navigator.clipboard.writeText(txt);
+    }
+
+    function switchTab(name) {
+      document.getElementById('tabSigns').className = 'tab' + (name === 'signs' ? ' active' : '');
+      document.getElementById('tabApi').className = 'tab' + (name === 'api' ? ' active' : '');
+      document.getElementById('paneSigns').className = 'tab-pane' + (name === 'signs' ? '' : ' hidden');
+      document.getElementById('paneApi').className = 'tab-pane api-pane' + (name === 'api' ? '' : ' hidden');
+    }
+
+    function connectWS() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${proto}//${location.host}/ws/events`);
+      ws.onopen = () => {
+        document.getElementById('statusDot').className = 'status-dot ok';
+      };
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.state) applyState(msg.state, msg.committed_event);
+      };
+      ws.onclose = () => {
+        document.getElementById('statusDot').className = 'status-dot err';
+        document.getElementById('statusText').textContent = 'Offline';
+        setTimeout(connectWS, 1200);
+      };
+    }
+
+    loadCatalog().then(connectWS);
+  </script>
+</body>
+</html>

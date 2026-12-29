@@ -1,36 +1,87 @@
-# SignVision: Real-Time Biomechanical Hand & Face Sign Translation Engine
+# SignVision: Real-Time Sign Language & Robotics Vision Engine
 
 <p align="center">
-  <b>Hand and Face Spatial Tracking (<code>v4_182</code>), Non-Manual Markers, and Sign Language Translation</b>
+  <b>Biomechanical Hand &amp; 33-Point Face Tracking (<code>v4_182</code>), Dynamic ONNX Sequence Translation, Iraqi Sign Language Studio, and Robot Telemetry API</b>
 </p>
 
 <p align="center">
-  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12-3776AB.svg?style=flat-square&logo=python&logoColor=white" alt="Python Version"></a>
-  <a href="https://github.com/chibimoha05-cyber/sign-vision"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-0078D6.svg?style=flat-square&logo=windows&logoColor=white" alt="Platform"></a>
-  <img src="https://img.shields.io/badge/Version-0.4.0-informational.svg?style=flat-square" alt="Version">
-  <img src="https://img.shields.io/badge/Feature%20Contract-182--D%20v4__182-orange.svg?style=flat-square" alt="Feature Contract">
+  <img src="https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12-3776AB.svg?style=flat-square&logo=python&logoColor=white" alt="Python Version">
+  <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon%20%7C%20Linux%20%7C%20Windows-111827.svg?style=flat-square" alt="Platform">
+  <img src="https://img.shields.io/badge/Version-0.5.0-34e0a1.svg?style=flat-square" alt="Version">
+  <img src="https://img.shields.io/badge/Feature%20Contract-182--D%20v4__182-f5a623.svg?style=flat-square" alt="Feature Contract">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg?style=flat-square" alt="License"></a>
 </p>
 
 ---
 
-## Overview
+## What's Inside
 
-**SignVision** is a Python computer vision and sign language tracking package with hand kinematics, facial spatial anchors, and translation utilities (`src/sign_vision/` has no GUI dependency).
+**SignVision** is a cross-platform sign language perception and translation engine built for laptops (including **Apple Silicon MacBooks** via LiteRT Metal GPU + ONNXRuntime) and **headless robots / smart cameras** (Raspberry Pi, Jetson, Linux mini-PCs):
 
-Key capabilities:
-- **Threaded Camera Capture** (`ThreadedCamera`): V4L2 MJPG on Linux (auto-exposure by default, optional `--anti-blur`, restores auto-exposure on exit) and DirectShow/MSMF on Windows.
-- **Dual-Mode Hand Tracking** (`SignHandTracker`): MediaPipe Tasks (`RunningMode.VIDEO` + cooldown-gated `RunningMode.IMAGE` recovery), inter-hand NMS, left/right identity tracking, and optional RTMPose fallback.
-- **33-Point Face Mesh & Non-Manual Markers** (`FaceContextTracker`): Extracts 33 facial landmarks across 6 zones (forehead/temples, eyebrows/eyes, nose, mouth, chin/jawline, ears/cheeks) and 7 markers in a background worker thread.
-- **Hand-to-Face Spatial Features**: Anchors hand vectors at the nose tip and normalizes by forehead-to-chin scale across 6 facial zones (`forehead`, `eyes`, `nose`, `mouth`, `chin`, `ear`).
-- **182-D Feature Vector (`v4_182`)**: `float32` vector combining two hands (154) and face/spatial/NMM features (28).
-- **Translation & Live Recognition (`sign_vision.translation`)**: Static CSV and dynamic `.npz` dataset I/O, scikit-learn and ONNX classifiers, temporal hold decoder, Iraqi Sign Language live recognizer (`examples/live_signs.py`), and TTS hook.
+- **Web Studio & Robot Telemetry Server (`sign-vision serve`)**: Headless-capable FastAPI server streaming low-latency MJPEG video (`/stream/mjpeg`), real-time 20 Hz WebSocket sign events (`/ws/events`), full Arabic/English RTL captioning, clickable 12-sign Iraqi reference deck, and one-click personal style teaching.
+- **Native macOS / Linux / Windows Support**: Clean `AVFoundation` (macOS), `V4L2` (Linux), and `DSHOW/MSMF` (Windows) camera pipelines, `run_macos.sh` with `uv` Python 3.12 pinning, Arabic RTL shaping (`arabic-reshaper` + `python-bidi`), and macOS native Arabic TTS (`say -v Majed`).
+- **Frozen `v4_182` Feature Contract**: 182 `float32` biomechanical features per frame — two symmetric hands (154-D: normalized 3D landmarks, finger curls, splays, pinches) + 33-point selective anatomical face mesh (28-D: nose-anchored offsets, 6-zone hand-to-face distances, and 7 non-manual markers).
+- **Dynamic Sequence ONNX Trainer (`sign-vision train-seq`)**: Trains temporal sign models over recorded `(N, 30, 182)` `.npz` clips using leak-free signer-grouped cross-validation (`StratifiedGroupKFold`), biomechanical clip augmentation, and zero-dependency self-contained **ONNX opset-13 export** (`< 0.1 ms` inference on M1 CPU; optional PyTorch 1D-TCN via `.[train]`).
+
+---
+
+## Quick Start
+
+### macOS (Apple Silicon M1/M2/M3/M4 & Intel)
+```bash
+./run_macos.sh
+```
+That automatically sets up a Python 3.12 `.venv` (via `uv` if installed), installs dependencies, and launches **SignVision Web Studio** at `http://127.0.0.1:8000`.
+
+### Manual Setup (macOS / Linux / Windows)
+```bash
+uv venv --python 3.12 .venv
+source .venv/bin/activate          # Windows: .\.venv\Scripts\activate
+uv pip install -r requirements.txt
+uv pip install -e ".[web]"
+
+sign-vision doctor                 # Verify hardware, fonts, Arabic voice, and providers
+```
+
+Optional extras:
+```bash
+pip install -e ".[train]"          # PyTorch 1D-TCN sequence trainer (MPS / CUDA / CPU)
+pip install -e ".[rtmpose]"        # Optional RTMPose SimCC backend
+```
+
+---
+
+## Unified CLI Commands (`sign-vision`)
+
+| Command | Purpose |
+| :--- | :--- |
+| `sign-vision serve` | Launch Web Studio UI + Robot WebSocket/MJPEG server (`--host 0.0.0.0` for LAN/robot) |
+| `sign-vision live` | Launch OpenCV Live Iraqi Sign Card Viewer (12 signs + personal teaching) |
+| `sign-vision capture` | Record `(30, 182)` `.npz` dynamic clips with `HybridSignSpotter` quality gating |
+| `sign-vision train-seq --data data/iraqi_signs` | Train & export dynamic ONNX sequence model (`model.onnx` + `metadata.json`) |
+| `sign-vision train-static --data data/static/signs.csv` | Train static single-frame classifier (`model.joblib` + `metadata.json`) |
+| `sign-vision translate --model models/iraqi_sequence` | Run live translator (auto-loads `.onnx` sequence or `.joblib` static models) |
+| `sign-vision demo` | Launch raw landmark, face-zone, and finger-curl diagnostic HUD |
+| `sign-vision doctor` | Inspect OS, Apple Silicon/Metal status, fonts, Arabic voice, and ONNX providers |
+
+---
+
+## Deploying on a Robot or Smart Camera
+
+Run headless on the robot/camera board:
+```bash
+sign-vision serve --host 0.0.0.0 --port 8000 --no-browser --speak
+```
+- **Monitor from any laptop / tablet / phone on Wi-Fi**: open `http://<robot-ip>:8000`
+- **Subscribe from robot control code (Python / ROS2 / ESP32 bridge)**:
+  - `GET /api/health` — FPS, latency, backend, delegate
+  - `GET /api/state` — current sign, Arabic/English translation, hand/face presence, NMMs
+  - `WS /ws/events` — real-time JSON telemetry + instant `committed_event` triggers
+  - `GET /stream/mjpeg` — annotated live video stream
 
 ---
 
 ## Frozen Feature Vector Contract (`SCHEMA_VERSION = "v4_182"`)
-
-Every processed frame produces a validated, NaN-free vector $\mathbf{v} \in \mathbb{R}^{182}$ (`dtype=float32`):
 
 ```text
 Index Range    Dim   Feature Description                                         Bounds
@@ -51,69 +102,7 @@ Index Range    Dim   Feature Description                                        
                        [brow_raise, brow_furrow, mouth_open, mouth_pucker,
                         head_yaw, head_pitch, head_roll]                         [-1.0, 1.0]
 ────────────────────────────────────────────────────────────────────────────────────────────
-Total: 182 float32 features  (Legacy build_feature_vector_v1/v2/v3 helpers preserved)
-```
-
-> **Backend & Schema Compatibility Guard:** Datasets and model bundles stamp `trained_backend` (`"tasks"` vs `"rtmpose"`) and `schema_version` (`"v4_182"`). Running with `--no-face` disables `FaceLandmarker` and deterministically zero-pads `[154..181]` while keeping the exact `182-D` contract intact.
-
----
-
-## Installation
-
-```bash
-git clone https://github.com/chibimoha05-cyber/sign-vision.git
-cd sign-vision
-
-python -m venv .venv
-source .venv/bin/activate   # Windows: .\.venv\Scripts\activate
-
-pip install --upgrade pip
-pip install -r requirements.txt
-pip install -e .
-```
-
-Optional RTMPose SimCC backend:
-```bash
-pip install -e ".[rtmpose]"
-```
-
----
-
-## Team 3-Command Translation Workflow
-
-### 1. Record Labeled Sign Datasets (Static CSV & Dynamic `.npz` Clips)
-```bash
-# Static single-frame sign samples (182-D CSV + JSON manifest):
-python examples/record_dataset.py --mode static --label "HELLO" --samples 120 --output data/static/signs.csv
-python examples/record_dataset.py --mode static --label "_REST_" --samples 120 --output data/static/signs.csv
-
-# Dynamic temporal sign clips ((30, 182) .npz archives):
-python examples/record_dataset.py --mode sequence --label "THANK_YOU" --clips 20 --seq-len 30 --output-dir data/sequences
-```
-*(Add `--max-hands 1` for fast single-hand capture or `--no-face` to skip face tracking.)*
-
-### 2. Train & Evaluate Static Sign Classifier
-```bash
-python examples/train_classifier.py --data data/static/signs.csv --model auto --output-dir models/sign_classifier
-```
-
-### 3. Launch Live Sign Language Translator
-```bash
-python examples/translator_app.py --model models/sign_classifier --camera 0
-```
-*Live Hotkeys (`translator_app.py` & `demo.py`):*
-- `f`: Toggle selective 8-anchor face & hand-to-face proximity tether overlay
-- `h`: Toggle hand landmarks (`translator_app.py`) | `k`: Toggle kinematics & NMM readout (`demo.py`)
-- `e` / `[` / `]`: Toggle anti-blur shutter / adjust exposure
-- `Space` / `Backspace` / `c`: Space / undo token / clear transcript (`translator_app.py`)
-- `q` / `ESC`: Exit cleanly (restoring hardware auto-exposure)
-
----
-
-## Verification & Test Suite
-
-```bash
-.venv/bin/pytest -v
+Total: 182 float32 features  (v1/v2/v3 builders preserved for backward compatibility)
 ```
 
 ---
@@ -122,40 +111,50 @@ python examples/translator_app.py --model models/sign_classifier --camera 0
 
 ```text
 sign-vision/
-├── pyproject.toml                        # Package metadata (v0.4.0) & optional extras
-├── requirements.txt                      # Synchronized cross-platform dependencies
+├── pyproject.toml                        # Package metadata (v0.5.0), extras & `sign-vision` CLI
+├── requirements.txt                      # Cross-platform dependencies
+├── run_macos.sh / run_linux.sh / run_windows.bat
+├── assets/iraqi_signs/                   # 12 Iraqi Sign Language reference cards (.png)
 ├── examples/
-│   ├── demo.py                           # Real-time hand & face diagnostic HUD
+│   ├── live_signs.py                     # OpenCV Live Iraqi Sign Card Viewer
+│   ├── capture_signs.py                  # Smart Capture Studio (HybridSignSpotter)
+│   ├── train_sequence.py                 # Dynamic ONNX sequence trainer CLI
+│   ├── train_classifier.py               # Static sklearn CSV trainer CLI
+│   ├── translator_app.py                 # Live translator (ONNX + joblib + Arabic RTL)
 │   ├── record_dataset.py                 # Static CSV & dynamic .npz dataset recorder
-│   ├── train_classifier.py               # Stratified static classifier trainer & evaluator
-│   └── translator_app.py                 # Clean live translator preview (UTF-8/Arabic ROI)
-├── models/
-│   ├── hand_landmarker.task              # MediaPipe HandLandmarker asset (7.5 MB)
-│   └── face_landmarker.task              # MediaPipe FaceLandmarker asset (3.6 MB)
+│   └── demo.py                           # Raw landmark & kinematics diagnostic HUD
 ├── src/sign_vision/
-│   ├── __init__.py                       # Public API exports (v0.4.0)
-│   ├── backends.py                       # Optional lazy-loaded RTMPose SimCC backend
-│   ├── capture.py                        # Multi-threaded camera capture
-│   ├── engine.py                         # Core hand + parallel face tracker & overlays
-│   ├── face.py                           # Selective 8-anchor face tracker & spatial relations
-│   ├── gestures.py                       # Rule-based gesture recognizers & state machine
-│   ├── kinematics.py                     # Bone rigidity, curls, splays, pinches
-│   ├── schema.py                         # Frozen 182-D v4_182 data contracts
-│   ├── transforms.py                     # Vectorized One-Euro filter & spatial normalizer
+│   ├── cli.py                            # Unified `sign-vision` command dispatcher
+│   ├── platform_utils.py                 # macOS/Linux/Win GUI, Arabic RTL, Majed TTS, ONNX EPs
+│   ├── capture.py                        # Multi-threaded camera capture (AVFoundation/V4L2/DSHOW)
+│   ├── engine.py                         # Hand + parallel face tracker & association engine
+│   ├── rendering.py                      # Decoupled OpenCV skeletal & HUD renderer
+│   ├── runtime.py                        # Shared single-slot AsyncTrackerWorker
+│   ├── face.py                           # 33-point face mesh & 6-zone proximity engine
+│   ├── kinematics.py                     # Finger curls, splays, pinches, binary masks
+│   ├── gestures.py                       # Optional rule-based gesture state machine
+│   ├── schema.py                         # Frozen v4_182 data contracts
+│   ├── transforms.py                     # Vectorized One-Euro filter & normalizer
+│   ├── backends.py                       # Optional RTMPose SimCC backend
+│   ├── server/                           # Robot-ready FastAPI + WebSocket + MJPEG Studio UI
 │   └── translation/
-│       ├── __init__.py                   # Translation subpackage exports
-│       ├── dataset.py                    # StaticDatasetStore (CSV) & SequenceDatasetStore (.npz)
-│       ├── classifier.py                 # StaticSignClassifier, SequenceBuffer & ONNX adapter
-│       └── decoder.py                    # TemporalSignDecoder, SentenceBuilder & SpeechHook
-└── tests/
-    ├── test_engine.py
-    ├── test_face_spatial.py
-    ├── test_gestures.py
-    ├── test_kinematics.py
-    ├── test_transforms.py
-    └── test_translation_pipeline.py
+│       ├── catalog.py                    # 12 Iraqi signs + _IDLE_ metadata (AR + EN)
+│       ├── dataset.py                    # Static CSV & dynamic .npz I/O with signer metadata
+│       ├── classifier.py                 # StaticSignClassifier, SequenceSignClassifier & auto-loader
+│       ├── onnx_export.py                # Zero-dependency ONNX opset-13 temporal graph exporter
+│       ├── sequence_trainer.py           # Leak-free CV trainer + biomechanical augmentation
+│       ├── spotter.py                    # HybridSignSpotter, gap interpolation & quality gate
+│       ├── iraqi_live.py                 # Real-time Iraqi sign recognizer + personal templates
+│       └── decoder.py                    # TemporalSignDecoder, SentenceBuilder & Arabic SpeechHook
+└── tests/                                # Comprehensive unit, spatial, ONNX, and server tests
+```
+
+## Verification
+
+```bash
+.venv/bin/pytest -v
 ```
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+MIT — see [LICENSE](LICENSE).

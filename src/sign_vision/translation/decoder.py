@@ -17,6 +17,7 @@ import threading
 import time
 from typing import Callable, Deque, Dict, List, Literal, Optional, Tuple
 
+from sign_vision.platform_utils import find_macos_arabic_voice, has_arabic
 from sign_vision.translation.classifier import SignPrediction
 from sign_vision.translation.dataset import REST_LABEL
 
@@ -295,12 +296,21 @@ class SpeechHook:
         except Exception:
             pass
 
-        for binary in ("espeak-ng", "espeak", "say"):
+        for binary in ("say", "espeak-ng", "espeak"):
             found = shutil.which(binary)
             if found:
+                if binary == "say":
+                    ar_voice = find_macos_arabic_voice()
+
+                    def _speak_say(text: str, exe: str = found, arabic_voice: Optional[str] = ar_voice) -> None:
+                        cmd = [exe, "-v", arabic_voice, text] if (arabic_voice and has_arabic(text)) else [exe, text]
+                        subprocess.run(cmd, capture_output=True, check=False, timeout=10)
+
+                    return binary, _speak_say
 
                 def _speak_cli(text: str, exe: str = found) -> None:
-                    subprocess.run([exe, text], capture_output=True, check=False, timeout=10)
+                    cmd = [exe, "-v", "ar", text] if has_arabic(text) else [exe, text]
+                    subprocess.run(cmd, capture_output=True, check=False, timeout=10)
 
                 return binary, _speak_cli
 
