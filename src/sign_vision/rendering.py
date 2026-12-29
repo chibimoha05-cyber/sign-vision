@@ -10,7 +10,7 @@ from typing import List, Tuple
 import cv2
 import numpy as np
 
-from sign_vision.face import FACE_KEY_LOCAL_INDICES
+from sign_vision.face import CONTACT_THRESHOLD, FACE_KEY_LOCAL_INDICES, NEAR_THRESHOLD
 from sign_vision.kinematics import (
     FINGER_NAMES,
     INDEX_MCP,
@@ -43,15 +43,23 @@ _HAND_POLYLINE_CHAINS: Tuple[Tuple[int, ...], ...] = (
 )
 
 _FACE_POLYLINE_CHAINS: Tuple[Tuple[int, ...], ...] = (
-    (3, 1, 0, 2, 4),
-    (6, 7, 8),
-    (9, 10, 11),
-    (12, 13),
-    (14, 15),
-    (5, 16, 17),
-    (18, 17, 19),
-    (22, 20, 23, 21, 22),
-    (29, 27, 25, 24, 26, 28, 30),
+    # Forehead hairline arc & midline
+    (8, 6, 4, 2, 0, 3, 5, 7, 9),
+    (0, 1, 11),
+    # Right & left eyebrows
+    (12, 13, 14, 15, 16),
+    (17, 18, 19, 20, 21),
+    # Right & left eye contours
+    (22, 23, 24, 25, 22),
+    (27, 28, 29, 30, 27),
+    # Nose bridge & nostrils
+    (10, 32, 33, 34, 35),
+    (38, 36, 35, 37, 39),
+    # Mouth contour
+    (42, 44, 40, 45, 43, 47, 41, 46, 42),
+    # Jawline & ear outline
+    (60, 58, 56, 54, 52, 50, 48, 51, 53, 55, 57, 59, 61),
+    (48, 49),
 )
 
 _HAND_COLORS = {
@@ -115,8 +123,8 @@ def draw_tracking_overlays(
 
             for idx_m in FACE_KEY_LOCAL_INDICES:
                 pt = (int(mpts[idx_m, 0]), int(mpts[idx_m, 1]))
-                fill = (0, 230, 255) if idx_m == 17 else (195, 238, 150)
-                cv2.circle(annotated, pt, 3, fill, -1, cv2.LINE_AA)
+                fill = (0, 230, 255) if idx_m == 34 else (195, 238, 150)
+                cv2.circle(annotated, pt, 2, fill, -1, cv2.LINE_AA)
         else:
             fpts = result.face.pixel_anchors
             midline_pairs = ((0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (6, 2), (2, 7))
@@ -132,23 +140,25 @@ def draw_tracking_overlays(
                 cv2.circle(annotated, pt, r_dot, fill, -1, cv2.LINE_AA)
 
         for rel in (result.left_face_relation, result.right_face_relation):
-            if rel is None or rel.closest_distance >= 0.85:
+            # Proximity-gated: only activate & draw face binding on actual approach (NEAR or CONTACT)
+            if rel is None or rel.proximity_tier == "away" or rel.closest_distance > NEAR_THRESHOLD:
                 continue
-            is_contact = rel.closest_distance < 0.30
-            tether_col = (60, 240, 120) if is_contact else (0, 210, 255)
+            is_contact = rel.proximity_tier == "contact" or rel.closest_distance <= CONTACT_THRESHOLD
+            tether_col = (60, 245, 120) if is_contact else (0, 210, 255)
             thickness = 2 if is_contact else 1
             hp = rel.closest_hand_point_px
             fp = rel.closest_face_point_px
             cv2.line(annotated, hp, fp, tether_col, thickness, cv2.LINE_AA)
             cv2.circle(annotated, hp, 4, tether_col, -1, cv2.LINE_AA)
-            cv2.circle(annotated, fp, 5, (60, 245, 120), -1, cv2.LINE_AA)
+            cv2.circle(annotated, fp, 5, tether_col, -1, cv2.LINE_AA)
 
             mx = int((hp[0] + fp[0]) * 0.5)
             my = max(18, int((hp[1] + fp[1]) * 0.5) - 6)
-            zone_tag = rel.closest_zone.upper() if rel.closest_zone != "away" else "NEAR"
-            badge = f"{rel.handedness[0]}->{zone_tag} {rel.closest_distance:.2f}"
-            cv2.putText(annotated, badge, (mx, my), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (10, 10, 10), 3, cv2.LINE_AA)
-            cv2.putText(annotated, badge, (mx, my), cv2.FONT_HERSHEY_SIMPLEX, 0.40, tether_col, 1, cv2.LINE_AA)
+            tier_tag = "TOUCH" if is_contact else "NEAR"
+            zone_tag = rel.closest_zone.upper() if rel.closest_zone != "away" else "FACE"
+            badge = f"{rel.handedness[0]}->{zone_tag} [{tier_tag}] {rel.closest_distance:.2f}"
+            cv2.putText(annotated, badge, (mx, my), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (10, 10, 10), 3, cv2.LINE_AA)
+            cv2.putText(annotated, badge, (mx, my), cv2.FONT_HERSHEY_SIMPLEX, 0.38, tether_col, 1, cv2.LINE_AA)
 
     for hand_data in ((result.left_hand, result.right_hand) if show_hands else ()):
         if hand_data is None:

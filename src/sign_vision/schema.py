@@ -25,7 +25,7 @@ GLOBAL_KINEMATIC_DIM_V2 = 6
 HAND_FEATURE_DIM = HAND_COORDINATE_DIM + FINGER_COUNT + SPLAY_COUNT + PINCH_COUNT
 
 FACE_ANCHOR_COUNT = 8
-FACE_MESH_LANDMARK_COUNT = 33
+FACE_MESH_LANDMARK_COUNT = 66
 FACE_ZONE_COUNT = 6
 FACE_PRESENCE_DIM = 1
 HAND_FACE_RELATION_DIM = 10
@@ -54,14 +54,15 @@ NMM_END = NMM_START + NON_MANUAL_MARKER_DIM
 
 FACE_ZONE_NAMES: Tuple[str, ...] = ("forehead", "eyes", "nose", "mouth", "chin", "ear")
 FACE_ZONE_SLICES: Dict[str, slice] = {
-    "forehead": slice(0, 5),
-    "eyes": slice(5, 16),
-    "nose": slice(16, 20),
-    "mouth": slice(20, 24),
-    "chin": slice(24, 29),
-    "ear": slice(29, 33),
+    "forehead": slice(0, 10),
+    "eyes": slice(10, 32),
+    "nose": slice(32, 40),
+    "mouth": slice(40, 48),
+    "chin": slice(48, 58),
+    "ear": slice(58, 66),
 }
 FaceZoneLiteral = Literal["forehead", "eyes", "nose", "mouth", "chin", "ear", "away"]
+ProximityTierLiteral = Literal["contact", "near", "away"]
 
 
 @dataclass(slots=True)
@@ -115,7 +116,7 @@ class SingleHandData:
 
 @dataclass(slots=True)
 class FaceContextData:
-    """Selective 33-point anatomical face mesh, 8 primary anchors, and 7 non-manual markers.
+    """Selective 66-point anatomical face mesh, 8 primary anchors, and 7 non-manual markers.
 
     Primary anchor ordering in `anchors` (8, 3) and `pixel_anchors` (8, 2):
         0: forehead (10)
@@ -127,7 +128,7 @@ class FaceContextData:
         6: right_ear_cheek (234)
         7: left_ear_cheek (454)
 
-    Structured 33-point mesh (`mesh_landmarks` (33, 3), `mesh_pixel_landmarks` (33, 2))
+    Structured 66-point mesh (`mesh_landmarks` (66, 3), `mesh_pixel_landmarks` (66, 2))
     is organized contiguously by the 6 canonical zones (`FACE_ZONE_SLICES`).
     """
 
@@ -249,6 +250,7 @@ class HandFaceRelation:
     closest_distance: float
     closest_hand_point_px: Tuple[int, int]
     closest_face_point_px: Tuple[int, int]
+    proximity_tier: ProximityTierLiteral = "away"
 
     def __post_init__(self) -> None:
         if self.palm_rel_xy.shape != (2,):

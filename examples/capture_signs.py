@@ -427,8 +427,8 @@ def run_capture_studio(
     signer_id: str = "signer_01",
     initial_mode: CaptureMode = "auto",
     camera_id: int = 0,
-    width: int = 640,
-    height: int = 480,
+    width: int = 1280,
+    height: int = 720,
     target_fps: int = 60,
     inference_width: int = 480,
     face_cadence: int = 3,
@@ -854,8 +854,8 @@ def main() -> None:
     parser.add_argument("--signer", type=str, default="signer_01", help="Signer identifier stored in clip metadata")
     parser.add_argument("--mode", type=str, default="auto", choices=["auto", "manual"], help="Initial capture trigger mode")
     parser.add_argument("--camera", type=int, default=0, help="Camera device index (default: 0)")
-    parser.add_argument("--width", type=int, default=640, help="Camera frame width (default: 640)")
-    parser.add_argument("--height", type=int, default=480, help="Camera frame height (default: 480)")
+    parser.add_argument("--width", type=int, default=1280, help="Camera frame width (default: 1280)")
+    parser.add_argument("--height", type=int, default=720, help="Camera frame height (default: 720)")
     parser.add_argument("--fps", type=int, default=60, help="Target camera FPS (default: 60)")
     parser.add_argument("--inference-width", type=int, default=480, help="Downscaled inference width px (default: 480)")
     parser.add_argument("--face-cadence", type=int, default=3, help="Run FaceLandmarker every N frames (default: 3)")

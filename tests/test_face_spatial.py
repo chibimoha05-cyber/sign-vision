@@ -1,4 +1,4 @@
-"""Mathematical invariance, 33-point multi-zone precision, symmetry, and lifecycle tests."""
+"""Mathematical invariance, 66-point multi-zone precision, proximity tiers, symmetry, and lifecycle tests."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ import numpy as np
 
 from sign_vision.engine import SignHandTracker
 from sign_vision.face import (
+    CONTACT_THRESHOLD,
     FACE_MESH_INDICES,
+    NEAR_THRESHOLD,
     PRIMARY_ANCHOR_LOCAL_INDICES,
     compute_face_scale,
     compute_hand_face_relation,
@@ -33,50 +35,89 @@ from sign_vision.transforms import OneEuroFilter, normalize_landmarks
 from sign_vision.translation import REST_LABEL, StaticSignClassifier
 
 
-def _make_face_33(
+def _make_face_66(
     nose_xy: tuple[float, float] = (0.50, 0.45),
     scale: float = 0.30,
     image_shape: tuple[int, int] = (480, 640),
     nmm: np.ndarray | None = None,
 ) -> FaceContextData:
-    """Constructs a symmetric 33-point anatomical FaceContextData centered on `nose_xy`."""
+    """Constructs a symmetric 66-point anatomical FaceContextData centered on `nose_xy`."""
     nx, ny = nose_xy
     s = scale
     offsets = np.array(
         [
+            # Forehead (10 pts: 0..9)
             [0.00, -0.50, 0.00],
-            [-0.18, -0.46, 0.01],
-            [+0.18, -0.46, 0.01],
+            [0.00, -0.43, 0.00],
+            [-0.10, -0.49, 0.01],
+            [+0.10, -0.49, 0.01],
+            [-0.20, -0.46, 0.01],
+            [+0.20, -0.46, 0.01],
+            [-0.28, -0.42, 0.02],
+            [+0.28, -0.42, 0.02],
             [-0.34, -0.36, 0.02],
             [+0.34, -0.36, 0.02],
-            [0.00, -0.25, 0.00],
-            [-0.30, -0.29, 0.01],
-            [-0.20, -0.33, 0.00],
-            [-0.08, -0.28, 0.00],
-            [+0.08, -0.28, 0.00],
-            [+0.20, -0.33, 0.00],
-            [+0.30, -0.29, 0.01],
-            [-0.26, -0.22, 0.01],
-            [-0.10, -0.22, 0.00],
-            [+0.10, -0.22, 0.00],
-            [+0.26, -0.22, 0.01],
-            [0.00, -0.13, -0.01],
+            # Eyes & Brows (22 pts: 10..31)
+            [0.00, -0.24, 0.00],
+            [0.00, -0.34, 0.00],
+            [-0.32, -0.30, 0.01],
+            [-0.27, -0.33, 0.01],
+            [-0.20, -0.35, 0.00],
+            [-0.14, -0.34, 0.00],
+            [-0.08, -0.32, 0.00],
+            [+0.32, -0.30, 0.01],
+            [+0.27, -0.33, 0.01],
+            [+0.20, -0.35, 0.00],
+            [+0.14, -0.34, 0.00],
+            [+0.08, -0.32, 0.00],
+            [-0.26, -0.21, 0.01],
+            [-0.18, -0.24, 0.00],
+            [-0.10, -0.21, 0.00],
+            [-0.18, -0.18, 0.00],
+            [-0.30, -0.27, 0.01],
+            [+0.26, -0.21, 0.01],
+            [+0.18, -0.24, 0.00],
+            [+0.10, -0.21, 0.00],
+            [+0.18, -0.18, 0.00],
+            [+0.30, -0.27, 0.01],
+            # Nose (8 pts: 32..39)
+            [0.00, -0.17, -0.01],
+            [0.00, -0.10, -0.02],
             [0.00, 0.00, -0.03],
+            [0.00, 0.05, -0.02],
             [-0.08, 0.04, -0.01],
             [+0.08, 0.04, -0.01],
-            [0.00, 0.20, -0.01],
+            [-0.10, 0.00, -0.01],
+            [+0.10, 0.00, -0.01],
+            # Mouth (8 pts: 40..47)
+            [0.00, 0.19, -0.01],
             [0.00, 0.24, -0.01],
-            [-0.14, 0.22, 0.00],
-            [+0.14, 0.22, 0.00],
+            [-0.15, 0.21, 0.00],
+            [+0.15, 0.21, 0.00],
+            [-0.06, 0.16, -0.01],
+            [+0.06, 0.16, -0.01],
+            [-0.06, 0.27, -0.01],
+            [+0.06, 0.27, -0.01],
+            # Chin & Jawline (10 pts: 48..57)
             [0.00, 0.50, 0.00],
-            [-0.14, 0.45, 0.01],
-            [+0.14, 0.45, 0.01],
-            [-0.31, 0.30, 0.03],
-            [+0.31, 0.30, 0.03],
-            [-0.38, 0.02, 0.04],
-            [+0.38, 0.02, 0.04],
-            [-0.24, 0.08, 0.01],
-            [+0.24, 0.08, 0.01],
+            [0.00, 0.42, 0.00],
+            [-0.10, 0.47, 0.01],
+            [+0.10, 0.47, 0.01],
+            [-0.20, 0.41, 0.02],
+            [+0.20, 0.41, 0.02],
+            [-0.27, 0.35, 0.02],
+            [+0.27, 0.35, 0.02],
+            [-0.33, 0.28, 0.03],
+            [+0.33, 0.28, 0.03],
+            # Ears & Cheeks (8 pts: 58..65)
+            [-0.40, -0.04, 0.04],
+            [+0.40, -0.04, 0.04],
+            [-0.40, -0.14, 0.04],
+            [+0.40, -0.14, 0.04],
+            [-0.25, 0.02, 0.01],
+            [+0.25, 0.02, 0.01],
+            [-0.34, 0.02, 0.02],
+            [+0.34, 0.02, 0.02],
         ],
         dtype=np.float32,
     )
@@ -125,6 +166,8 @@ def _make_hand(
     pts[8, :2] = [ix0, iy0]
     pts[4, :2] = [px0 - 0.02, py0 + 0.01]
     pts[12, :2] = [px0 + 0.01, py0 - 0.04]
+    pts[16, :2] = [px0 + 0.02, py0 + 0.01]
+    pts[20, :2] = [px0 + 0.03, py0 + 0.02]
 
     h, w = image_shape
     pixel_pts = np.empty((21, 2), dtype=np.int32)
@@ -141,26 +184,27 @@ def _make_hand(
     )
 
 
-def test_33_point_mesh_structure_and_one_euro_speed() -> None:
-    """Verifies exact 33-point mesh shape, zone counts, finite filtering, and <0.2ms OneEuro overhead."""
-    assert len(FACE_MESH_INDICES) == 33
-    assert len(set(FACE_MESH_INDICES)) == 33
+def test_66_point_mesh_structure_and_one_euro_speed() -> None:
+    """Verifies exact 66-point mesh shape, zone counts, finite filtering, and <0.25ms OneEuro overhead."""
+    assert FACE_MESH_LANDMARK_COUNT == 66
+    assert len(FACE_MESH_INDICES) == 66
+    assert len(set(FACE_MESH_INDICES)) == 66
 
-    face = _make_face_33()
+    face = _make_face_66()
     assert face.has_full_mesh is True
-    assert face.mesh_landmarks is not None and face.mesh_landmarks.shape == (33, 3)
-    assert face.mesh_pixel_landmarks is not None and face.mesh_pixel_landmarks.shape == (33, 2)
+    assert face.mesh_landmarks is not None and face.mesh_landmarks.shape == (66, 3)
+    assert face.mesh_pixel_landmarks is not None and face.mesh_pixel_landmarks.shape == (66, 2)
 
     zones = face.zone_landmarks
     assert {k: v.shape[0] for k, v in zones.items()} == {
-        "forehead": 5,
-        "eyes": 11,
-        "nose": 4,
-        "mouth": 4,
-        "chin": 5,
-        "ear": 4,
+        "forehead": 10,
+        "eyes": 22,
+        "nose": 8,
+        "mouth": 8,
+        "chin": 10,
+        "ear": 8,
     }
-    assert sum(v.shape[0] for v in zones.values()) == 33
+    assert sum(v.shape[0] for v in zones.values()) == 66
 
     filt = OneEuroFilter(min_cutoff=1.5, beta=0.05, d_cutoff=1.0)
     rng = np.random.default_rng(7)
@@ -171,25 +215,25 @@ def test_33_point_mesh_structure_and_one_euro_speed() -> None:
     t0 = time.perf_counter()
     for _ in range(n_iters):
         t_sec += 1.0 / 30.0
-        noisy = base + rng.normal(0.0, 0.002, size=(33, 3)).astype(np.float32)
+        noisy = base + rng.normal(0.0, 0.002, size=(66, 3)).astype(np.float32)
         smoothed = filt.filter(noisy, t_sec)
-        assert smoothed.shape == (33, 3)
+        assert smoothed.shape == (66, 3)
         assert np.all(np.isfinite(smoothed))
     mean_ms = ((time.perf_counter() - t0) * 1000.0) / n_iters
-    assert mean_ms < 0.20, f"OneEuroFilter on (33, 3) too slow: {mean_ms:.4f}ms"
+    assert mean_ms < 0.25, f"OneEuroFilter on (66, 3) too slow: {mean_ms:.4f}ms"
 
 
 def test_multipoint_zone_precision_temple_mouth_cheek_jaw() -> None:
     """Verifies touching temple, mouth corner, cheek, and jaw snaps directly to the exact sub-point."""
     img_shape = (480, 640)
-    face = _make_face_33(nose_xy=(0.50, 0.45), scale=0.30, image_shape=img_shape)
+    face = _make_face_66(nose_xy=(0.50, 0.45), scale=0.30, image_shape=img_shape)
     assert face.mesh_landmarks is not None and face.mesh_pixel_landmarks is not None
 
     cases = [
-        (3, "forehead", 0, (0.30, 0.30)),
-        (22, "mouth", 3, (0.32, 0.60)),
-        (31, "ear", 5, (0.28, 0.56)),
-        (27, "chin", 4, (0.28, 0.66)),
+        (8, "forehead", 0, (0.28, 0.28)),
+        (42, "mouth", 3, (0.30, 0.62)),
+        (62, "ear", 5, (0.26, 0.56)),
+        (56, "chin", 4, (0.26, 0.68)),
     ]
 
     for local_idx, expected_zone, zone_slot, palm_xy in cases:
@@ -199,14 +243,15 @@ def test_multipoint_zone_precision_temple_mouth_cheek_jaw() -> None:
         hand = _make_hand("Right", palm_xy=palm_xy, index_xy=target_xy, image_shape=img_shape)
         rel = compute_hand_face_relation(hand, face, img_shape)
         assert rel.closest_zone == expected_zone, f"local={local_idx}: got {rel.closest_zone}, expected {expected_zone}"
+        assert rel.proximity_tier == "contact"
         assert rel.zone_distances[zone_slot] < 1e-4
         assert rel.closest_face_point_px == target_px
 
 
 def test_hand_face_translation_and_scale_invariance() -> None:
-    """Shifting both 33-pt face & hand by (+0.25, -0.18) and scaling 1.8x around nose preserves all 10 features."""
+    """Shifting both 66-pt face & hand by (+0.25, -0.18) and scaling 1.8x around nose preserves all 10 features."""
     img_shape = (480, 640)
-    face_base = _make_face_33(nose_xy=(0.45, 0.55), scale=0.25, image_shape=img_shape)
+    face_base = _make_face_66(nose_xy=(0.45, 0.55), scale=0.25, image_shape=img_shape)
     hand_base = _make_hand("Right", palm_xy=(0.55, 0.58), index_xy=(0.52, 0.49), image_shape=img_shape)
 
     rel_base = compute_hand_face_relation(hand_base, face_base, img_shape)
@@ -252,12 +297,13 @@ def test_hand_face_translation_and_scale_invariance() -> None:
 
     np.testing.assert_allclose(feat_tr, feat_base, atol=1e-5)
     assert rel_tr.closest_zone == rel_base.closest_zone
+    assert rel_tr.proximity_tier == rel_base.proximity_tier
 
 
 def test_left_right_hand_face_symmetry() -> None:
-    """Mirrored Left and Right hands at equal offsets yield identical 33-pt zone distances and mirrored dx signs."""
+    """Mirrored Left and Right hands at equal offsets yield identical 66-pt zone distances and mirrored dx signs."""
     img_shape = (480, 640)
-    face = _make_face_33(nose_xy=(0.50, 0.45), scale=0.30, image_shape=img_shape)
+    face = _make_face_66(nose_xy=(0.50, 0.45), scale=0.30, image_shape=img_shape)
 
     right_raw = np.zeros((21, 3), dtype=np.float32)
     right_raw[:, :2] = [0.60, 0.35]
@@ -265,6 +311,8 @@ def test_left_right_hand_face_symmetry() -> None:
     right_raw[8, :2] = [0.54, 0.31]
     right_raw[4, :2] = [0.56, 0.39]
     right_raw[12, :2] = [0.59, 0.33]
+    right_raw[16, :2] = [0.61, 0.35]
+    right_raw[20, :2] = [0.62, 0.37]
 
     left_raw = right_raw.copy()
     left_raw[:, 0] = 1.0 - right_raw[:, 0]
@@ -311,27 +359,41 @@ def test_left_right_hand_face_symmetry() -> None:
     np.testing.assert_allclose(vec[NMM_START:NMM_END], face.non_manual_markers, atol=1e-6)
 
 
-def test_zone_localization_chin_forehead_and_away() -> None:
-    """Verifies exact zone classification for chin, forehead, and distant hand positions."""
+def test_zone_localization_and_proximity_tiers_contact_near_away() -> None:
+    """Verifies exact zone classification and proximity_tier gating (contact / near / away)."""
     img_shape = (480, 640)
-    face = _make_face_33(nose_xy=(0.50, 0.45), scale=0.30, image_shape=img_shape)
+    face = _make_face_66(nose_xy=(0.50, 0.45), scale=0.30, image_shape=img_shape)
 
+    # 1. Full CONTACT on chin
     chin_xy = (float(face.chin[0]), float(face.chin[1]))
     hand_chin = _make_hand("Right", palm_xy=(chin_xy[0] + 0.04, chin_xy[1] + 0.06), index_xy=chin_xy)
     rel_chin = compute_hand_face_relation(hand_chin, face, img_shape)
     assert rel_chin.closest_zone == "chin"
-    assert rel_chin.zone_distances[4] < 1e-4
+    assert rel_chin.proximity_tier == "contact"
+    assert rel_chin.closest_distance <= CONTACT_THRESHOLD
 
+    # 2. Partial NEAR approach below chin (~0.35 face_scale away)
+    near_y = chin_xy[1] + 0.35 * face.face_scale
+    hand_near = _make_hand("Right", palm_xy=(chin_xy[0], near_y + 0.05), index_xy=(chin_xy[0], near_y))
+    rel_near = compute_hand_face_relation(hand_near, face, img_shape)
+    assert rel_near.closest_zone == "chin"
+    assert rel_near.proximity_tier == "near"
+    assert CONTACT_THRESHOLD < rel_near.closest_distance <= NEAR_THRESHOLD
+
+    # 3. Full CONTACT on forehead
     forehead_xy = (float(face.forehead[0]), float(face.forehead[1]))
     hand_fh = _make_hand("Left", palm_xy=(forehead_xy[0] - 0.04, forehead_xy[1] + 0.05), index_xy=forehead_xy)
     rel_fh = compute_hand_face_relation(hand_fh, face, img_shape)
     assert rel_fh.closest_zone == "forehead"
+    assert rel_fh.proximity_tier == "contact"
     assert rel_fh.zone_distances[0] < 1e-4
 
+    # 4. AWAY (beyond NEAR_THRESHOLD -> face zone strictly unbound)
     hand_far = _make_hand("Right", palm_xy=(0.95, 0.95), index_xy=(0.94, 0.92))
     rel_far = compute_hand_face_relation(hand_far, face, img_shape)
     assert rel_far.closest_zone == "away"
-    assert rel_far.closest_distance > 0.50
+    assert rel_far.proximity_tier == "away"
+    assert rel_far.closest_distance > NEAR_THRESHOLD
 
 
 def test_no_face_graceful_padding_and_zero_hand_rest_guard() -> None:
@@ -374,7 +436,7 @@ def test_no_face_graceful_padding_and_zero_hand_rest_guard() -> None:
 
 
 def test_parallel_and_disabled_face_lifecycle_and_wireframe_draw() -> None:
-    """Verifies SignHandTracker parallel/disabled face lifecycle and 33-point wireframe drawing."""
+    """Verifies SignHandTracker parallel/disabled face lifecycle and 66-point wireframe drawing."""
     frame = np.full((480, 640, 3), 35, dtype=np.uint8)
 
     with SignHandTracker(
@@ -389,8 +451,12 @@ def test_parallel_and_disabled_face_lifecycle_and_wireframe_draw() -> None:
         assert res_off.face is None
         assert res_off.feature_vector[FACE_PRESENCE_IDX] == 0.0
 
-        synth_face = _make_face_33()
-        synth_hand = _make_hand("Right", palm_xy=(0.45, 0.55), index_xy=(float(synth_face.mesh_landmarks[22, 0]), float(synth_face.mesh_landmarks[22, 1])))
+        synth_face = _make_face_66()
+        synth_hand = _make_hand(
+            "Right",
+            palm_xy=(0.45, 0.55),
+            index_xy=(float(synth_face.mesh_landmarks[42, 0]), float(synth_face.mesh_landmarks[42, 1])),
+        )
         rel = compute_hand_face_relation(synth_hand, synth_face, (480, 640))
         synth_res = FrameTrackingResult(
             frame_index=2,

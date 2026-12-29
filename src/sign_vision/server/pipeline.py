@@ -33,8 +33,8 @@ class SignVisionServiceConfig:
     """Configuration for `SignVisionService` (MacBook studio or headless robot node)."""
 
     camera_id: int = 0
-    width: int = 640
-    height: int = 480
+    width: int = 1280
+    height: int = 720
     target_fps: int = 30
     inference_width: int = 480
     face_cadence: int = 2

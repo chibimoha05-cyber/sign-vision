@@ -1,9 +1,9 @@
-"""Selective 33-point anatomical face mesh, non-manual markers, and multi-point spatial relations.
+"""Selective 66-point anatomical face mesh, non-manual markers, and proximity-gated spatial relations.
 
-Extracts 33 verified anatomical facial landmarks (grouped into 6 canonical zones) and
+Extracts 66 verified anatomical facial landmarks (grouped into 6 canonical zones) and
 7 compact grammatical non-manual markers from MediaPipe FaceLandmarker without exposing
 identity-specific raw 478-point meshes, and computes scale- and translation-invariant
-multi-point hand-to-face proximity features.
+multi-point hand-to-face proximity features with explicit contact / near / away gating.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from sign_vision.schema import (
     FaceContextData,
     FaceZoneLiteral,
     HandFaceRelation,
+    ProximityTierLiteral,
     SingleHandData,
 )
 from sign_vision.transforms import OneEuroFilter
@@ -36,82 +37,162 @@ FACE_LANDMARKER_MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task"
 )
 
+# Forehead (10 pts, indices 0..9)
 LM_FOREHEAD = 10
+LM_FOREHEAD_MID = 151
+LM_FOREHEAD_INNER_RIGHT = 109
+LM_FOREHEAD_INNER_LEFT = 338
 LM_FOREHEAD_RIGHT = 67
 LM_FOREHEAD_LEFT = 297
+LM_FOREHEAD_OUTER_RIGHT = 103
+LM_FOREHEAD_OUTER_LEFT = 332
 LM_TEMPLE_RIGHT = 54
 LM_TEMPLE_LEFT = 284
 
+# Eyes & Brows (22 pts, indices 10..31)
 LM_EYES_CENTER = 168
+LM_BROW_CENTER = 9
 LM_RIGHT_BROW_OUTER = 70
+LM_RIGHT_BROW_OUTER_ARCH = 63
 LM_RIGHT_BROW_ARCH = 105
+LM_RIGHT_BROW_INNER_ARCH = 66
 LM_RIGHT_BROW_INNER = 107
-LM_LEFT_BROW_INNER = 336
-LM_LEFT_BROW_ARCH = 334
 LM_LEFT_BROW_OUTER = 300
+LM_LEFT_BROW_OUTER_ARCH = 293
+LM_LEFT_BROW_ARCH = 334
+LM_LEFT_BROW_INNER_ARCH = 296
+LM_LEFT_BROW_INNER = 336
 LM_RIGHT_EYE_OUTER = 33
+LM_RIGHT_EYE_UPPER = 159
 LM_RIGHT_EYE_INNER = 133
-LM_LEFT_EYE_INNER = 362
+LM_RIGHT_EYE_LOWER = 145
+LM_RIGHT_BROW_LOWER = 46
 LM_LEFT_EYE_OUTER = 263
+LM_LEFT_EYE_UPPER = 386
+LM_LEFT_EYE_INNER = 362
+LM_LEFT_EYE_LOWER = 374
+LM_LEFT_BROW_LOWER = 276
 
+# Nose (8 pts, indices 32..39)
 LM_NOSE_BRIDGE = 6
+LM_NOSE_DORSUM = 197
 LM_NOSE = 1
+LM_NOSE_BASE = 2
 LM_NOSE_ALAR_RIGHT = 98
 LM_NOSE_ALAR_LEFT = 327
+LM_NOSE_WING_RIGHT = 48
+LM_NOSE_WING_LEFT = 278
 
+# Mouth (8 pts, indices 40..47)
 LM_MOUTH_UPPER = 13
 LM_MOUTH_LOWER = 14
 LM_MOUTH_CORNER_RIGHT = 61
 LM_MOUTH_CORNER_LEFT = 291
+LM_MOUTH_UPPER_RIGHT = 37
+LM_MOUTH_UPPER_LEFT = 267
+LM_MOUTH_LOWER_RIGHT = 84
+LM_MOUTH_LOWER_LEFT = 314
 
+# Chin & Jawline (10 pts, indices 48..57)
 LM_CHIN = 152
+LM_CHIN_FRONT = 199
 LM_CHIN_FLANK_RIGHT = 148
 LM_CHIN_FLANK_LEFT = 377
+LM_JAW_LOWER_RIGHT = 150
+LM_JAW_LOWER_LEFT = 379
+LM_JAW_MID_RIGHT = 136
+LM_JAW_MID_LEFT = 365
 LM_JAW_ANGLE_RIGHT = 172
 LM_JAW_ANGLE_LEFT = 397
 
+# Ears & Cheeks (8 pts, indices 58..65)
 LM_RIGHT_EAR_CHEEK = 234
 LM_LEFT_EAR_CHEEK = 454
+LM_RIGHT_EAR_UPPER = 127
+LM_LEFT_EAR_UPPER = 356
 LM_CHEEK_MID_RIGHT = 50
 LM_CHEEK_MID_LEFT = 280
+LM_CHEEK_OUTER_RIGHT = 123
+LM_CHEEK_OUTER_LEFT = 352
 
 FACE_MESH_INDICES: Tuple[int, ...] = (
+    # Forehead (0..9)
     LM_FOREHEAD,
+    LM_FOREHEAD_MID,
+    LM_FOREHEAD_INNER_RIGHT,
+    LM_FOREHEAD_INNER_LEFT,
     LM_FOREHEAD_RIGHT,
     LM_FOREHEAD_LEFT,
+    LM_FOREHEAD_OUTER_RIGHT,
+    LM_FOREHEAD_OUTER_LEFT,
     LM_TEMPLE_RIGHT,
     LM_TEMPLE_LEFT,
+    # Eyes & Brows (10..31)
     LM_EYES_CENTER,
+    LM_BROW_CENTER,
     LM_RIGHT_BROW_OUTER,
+    LM_RIGHT_BROW_OUTER_ARCH,
     LM_RIGHT_BROW_ARCH,
+    LM_RIGHT_BROW_INNER_ARCH,
     LM_RIGHT_BROW_INNER,
-    LM_LEFT_BROW_INNER,
-    LM_LEFT_BROW_ARCH,
     LM_LEFT_BROW_OUTER,
+    LM_LEFT_BROW_OUTER_ARCH,
+    LM_LEFT_BROW_ARCH,
+    LM_LEFT_BROW_INNER_ARCH,
+    LM_LEFT_BROW_INNER,
     LM_RIGHT_EYE_OUTER,
+    LM_RIGHT_EYE_UPPER,
     LM_RIGHT_EYE_INNER,
-    LM_LEFT_EYE_INNER,
+    LM_RIGHT_EYE_LOWER,
+    LM_RIGHT_BROW_LOWER,
     LM_LEFT_EYE_OUTER,
+    LM_LEFT_EYE_UPPER,
+    LM_LEFT_EYE_INNER,
+    LM_LEFT_EYE_LOWER,
+    LM_LEFT_BROW_LOWER,
+    # Nose (32..39)
     LM_NOSE_BRIDGE,
+    LM_NOSE_DORSUM,
     LM_NOSE,
+    LM_NOSE_BASE,
     LM_NOSE_ALAR_RIGHT,
     LM_NOSE_ALAR_LEFT,
+    LM_NOSE_WING_RIGHT,
+    LM_NOSE_WING_LEFT,
+    # Mouth (40..47)
     LM_MOUTH_UPPER,
     LM_MOUTH_LOWER,
     LM_MOUTH_CORNER_RIGHT,
     LM_MOUTH_CORNER_LEFT,
+    LM_MOUTH_UPPER_RIGHT,
+    LM_MOUTH_UPPER_LEFT,
+    LM_MOUTH_LOWER_RIGHT,
+    LM_MOUTH_LOWER_LEFT,
+    # Chin & Jawline (48..57)
     LM_CHIN,
+    LM_CHIN_FRONT,
     LM_CHIN_FLANK_RIGHT,
     LM_CHIN_FLANK_LEFT,
+    LM_JAW_LOWER_RIGHT,
+    LM_JAW_LOWER_LEFT,
+    LM_JAW_MID_RIGHT,
+    LM_JAW_MID_LEFT,
     LM_JAW_ANGLE_RIGHT,
     LM_JAW_ANGLE_LEFT,
+    # Ears & Cheeks (58..65)
     LM_RIGHT_EAR_CHEEK,
     LM_LEFT_EAR_CHEEK,
+    LM_RIGHT_EAR_UPPER,
+    LM_LEFT_EAR_UPPER,
     LM_CHEEK_MID_RIGHT,
     LM_CHEEK_MID_LEFT,
+    LM_CHEEK_OUTER_RIGHT,
+    LM_CHEEK_OUTER_LEFT,
 )
 
-PRIMARY_ANCHOR_LOCAL_INDICES: Tuple[int, ...] = (0, 5, 17, 20, 21, 24, 29, 30)
+# Local indices of the 8 primary anchors inside the 66-point mesh:
+# (forehead=10, eyes_center=168, nose=1, mouth_upper=13, mouth_lower=14, chin=152, right_ear=234, left_ear=454)
+PRIMARY_ANCHOR_LOCAL_INDICES: Tuple[int, ...] = (0, 10, 34, 40, 41, 48, 58, 59)
 ANCHOR_INDICES: Tuple[int, ...] = tuple(FACE_MESH_INDICES[i] for i in PRIMARY_ANCHOR_LOCAL_INDICES)
 
 FACE_ZONE_MEDIAPIPE_IDS: Dict[str, Tuple[int, ...]] = {
@@ -119,23 +200,39 @@ FACE_ZONE_MEDIAPIPE_IDS: Dict[str, Tuple[int, ...]] = {
 }
 
 FACE_WIREFRAME_CONNECTIONS: Tuple[Tuple[int, int], ...] = (
-    (3, 1), (1, 0), (0, 2), (2, 4),
-    (6, 7), (7, 8),
-    (9, 10), (10, 11),
-    (12, 13), (14, 15),
-    (5, 16), (16, 17), (18, 17), (17, 19),
-    (22, 20), (20, 23), (23, 21), (21, 22),
-    (29, 27), (27, 25), (25, 24), (24, 26), (26, 28), (28, 30),
+    # Forehead hairline arc
+    (8, 6), (6, 4), (4, 2), (2, 0), (0, 3), (3, 5), (5, 7), (7, 9),
+    (0, 1), (1, 11),
+    # Right & left eyebrows
+    (12, 13), (13, 14), (14, 15), (15, 16),
+    (17, 18), (18, 19), (19, 20), (20, 21),
+    # Right & left eye contours
+    (22, 23), (23, 24), (24, 25), (25, 22),
+    (27, 28), (28, 29), (29, 30), (30, 27),
+    # Nose bridge & nostrils
+    (10, 32), (32, 33), (33, 34), (34, 35),
+    (38, 36), (36, 35), (35, 37), (37, 39),
+    # Mouth outer contour
+    (42, 44), (44, 40), (40, 45), (45, 43),
+    (43, 47), (47, 41), (41, 46), (46, 42),
+    # Jawline & ears
+    (60, 58), (58, 56), (56, 54), (54, 52), (52, 50), (50, 48),
+    (48, 51), (51, 53), (53, 55), (55, 57), (57, 59), (59, 61),
+    (48, 49),
 )
 
-FACE_KEY_LOCAL_INDICES: frozenset[int] = frozenset({0, 5, 17, 22, 23, 24, 29, 30, 31, 32})
+FACE_KEY_LOCAL_INDICES: frozenset[int] = frozenset(
+    {0, 1, 8, 9, 10, 14, 19, 22, 27, 34, 40, 41, 42, 43, 48, 56, 57, 58, 59, 62, 63, 64, 65}
+)
 
-HAND_CONTACT_INDICES: Tuple[int, ...] = (4, 8, 12, 9)
+HAND_CONTACT_INDICES: Tuple[int, ...] = (4, 8, 12, 16, 20, 9)
 HAND_INDEX_TIP = 8
 HAND_PALM_CENTER = 9
 
 FACE_SCALE_EPS = 1e-4
-AWAY_THRESHOLD = 0.50
+CONTACT_THRESHOLD = 0.24
+NEAR_THRESHOLD = 0.45
+AWAY_THRESHOLD = NEAR_THRESHOLD
 
 
 def ensure_face_model_asset(target_path: str = "models/face_landmarker.task") -> Optional[str]:
@@ -273,7 +370,15 @@ def compute_hand_face_relation(
             best_hand_px = (int(contact_px[h_i, 0]), int(contact_px[h_i, 1]))
             best_face_px = (int(z_px[p_i, 0]), int(z_px[p_i, 1]))
 
-    final_zone: FaceZoneLiteral = "away" if best_dist > AWAY_THRESHOLD else best_zone
+    if best_dist <= CONTACT_THRESHOLD:
+        proximity_tier: ProximityTierLiteral = "contact"
+        final_zone: FaceZoneLiteral = best_zone
+    elif best_dist <= NEAR_THRESHOLD:
+        proximity_tier = "near"
+        final_zone = best_zone
+    else:
+        proximity_tier = "away"
+        final_zone = "away"
 
     return HandFaceRelation(
         handedness=hand.handedness,
@@ -284,11 +389,12 @@ def compute_hand_face_relation(
         closest_distance=float(best_dist),
         closest_hand_point_px=best_hand_px,
         closest_face_point_px=best_face_px,
+        proximity_tier=proximity_tier,
     )
 
 
 class FaceContextTracker:
-    """Low-latency MediaPipe FaceLandmarker wrapper emitting 33 anatomical landmarks and 7 NMMs."""
+    """Low-latency MediaPipe FaceLandmarker wrapper emitting 66 anatomical landmarks and 7 NMMs."""
 
     def __init__(
         self,
@@ -369,7 +475,7 @@ class FaceContextTracker:
                 self._is_initialized = True
                 self.active_delegate = "gpu"
                 logger.info(
-                    "Initialized MediaPipe FaceLandmarker (GPU, 33-point selective mesh, width=%dpx).",
+                    "Initialized MediaPipe FaceLandmarker (GPU, 66-point selective mesh, width=%dpx).",
                     self.face_inference_width,
                 )
                 return
@@ -381,7 +487,7 @@ class FaceContextTracker:
             self._is_initialized = True
             self.active_delegate = f"cpu-{self.cpu_num_threads}t"
             logger.info(
-                "Initialized MediaPipe FaceLandmarker (CPU %d threads, 33-point selective mesh, width=%dpx).",
+                "Initialized MediaPipe FaceLandmarker (CPU %d threads, 66-point selective mesh, width=%dpx).",
                 self.cpu_num_threads,
                 self.face_inference_width,
             )
@@ -446,8 +552,8 @@ class FaceContextTracker:
 
         anchors = mesh_landmarks[list(PRIMARY_ANCHOR_LOCAL_INDICES)].copy()
 
-        right_eye_outer = mesh_landmarks[12, :2]
-        left_eye_outer = mesh_landmarks[15, :2]
+        right_eye_outer = mesh_landmarks[22, :2]
+        left_eye_outer = mesh_landmarks[27, :2]
         face_scale = compute_face_scale(anchors[0, :2], anchors[5, :2], left_eye_outer, right_eye_outer)
 
         full_h, full_w = full_image_shape[:2]

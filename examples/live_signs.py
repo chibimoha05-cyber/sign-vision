@@ -301,8 +301,8 @@ def run_live_signs(
     assets_dir: Optional[str] = None,
     prototypes_path: str = "data/iraqi_signs/personal_templates.npz",
     camera_id: int = 0,
-    width: int = 640,
-    height: int = 480,
+    width: int = 1280,
+    height: int = 720,
     target_fps: int = 60,
     inference_width: int = 480,
     face_cadence: int = 3,
@@ -613,8 +613,8 @@ def main() -> None:
     parser.add_argument("--assets-dir", type=str, default=None, help="Directory containing <LABEL>.png sign cards")
     parser.add_argument("--prototypes", type=str, default="data/iraqi_signs/personal_templates.npz", help="Personal prototype cache path")
     parser.add_argument("--camera", type=int, default=0, help="Camera device ID (default: 0)")
-    parser.add_argument("--width", type=int, default=640, help="Camera width (default: 640)")
-    parser.add_argument("--height", type=int, default=480, help="Camera height (default: 480)")
+    parser.add_argument("--width", type=int, default=1280, help="Camera width (default: 1280)")
+    parser.add_argument("--height", type=int, default=720, help="Camera height (default: 720)")
     parser.add_argument("--fps", type=int, default=60, help="Target camera FPS (default: 60)")
     parser.add_argument("--inference-width", type=int, default=480, help="Downscaled inference width (default: 480)")
     parser.add_argument("--face-cadence", type=int, default=3, help="FaceLandmarker cadence (default: 3)")
